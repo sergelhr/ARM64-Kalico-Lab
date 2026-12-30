@@ -124,7 +124,7 @@ The ARM64 container must print `aarch64` even on an x86-64 host. Use a dedicated
 
 ### 4. Clone the source and verify the base image
 
-While this repository is private, access must be authorized. Use an existing Git credential or GitHub CLI (`gh auth login --web`, followed by `gh auth setup-git`); see the detailed guide. Public clones will not require authentication if the repository is made public.
+This repository is public. Read-only cloning does not require a GitHub account or credentials. Authentication is needed only for actions such as pushing changes to a fork.
 
 ```bash
 git clone https://github.com/sergelhr/ARM64-Kalico-Lab.git
@@ -204,7 +204,9 @@ Get-Content "$Dest\ARM64-Kalico-Lab-arm64.img.xz.sha256"
 
 Compare the two SHA-256 values before using [Raspberry Pi Imager](https://www.raspberrypi.com/software/) to write the custom image to spare compatible boot media. Writing an image erases the selected storage device; double-check its identity and keep your working system and machine configuration backups. A completed build does not qualify hardware or authorize an automatic MCU reflash.
 
-The historical source directories are retained because the consolidated build scripts depend on them. Their presence does not imply that every historical procedure is recommended for current installations. The new lab checkout has not yet undergone an end-to-end physical image qualification.
+The `phase*` directories contain the lab's own historical overlays, tests and commissioning experiments; the consolidated build reuses earlier stages. `release/` is the supported entry point for the current experimental build. Historical procedures are not automatically applicable to current installations. The new lab checkout has not yet undergone an end-to-end physical image qualification.
+
+See the [changelog](CHANGELOG.md) for lab-specific changes and [contribution guidelines](CONTRIBUTING.md) for reporting issues and proposing fixes.
 
 ## Experimental use
 
@@ -224,6 +226,6 @@ The upstream projects deserve full credit for their work and provide their own d
 - [MainsailOS](https://github.com/mainsail-crew/MainsailOS), [Mainsail](https://github.com/mainsail-crew/mainsail), [Moonraker](https://github.com/Arksine/moonraker).
 - [Beacon Klipper integration](https://github.com/beacon3d/beacon_klipper), [KlipperScreen](https://github.com/KlipperScreen/KlipperScreen), [CustoPiZer](https://github.com/OctoPrint/CustoPiZer).
 
-The original [GPLv3 license](LICENSE) is preserved. Individual upstream components retain their applicable licenses and notices.
+The original [GPLv3 license](LICENSE) is preserved. Individual upstream components retain their applicable licenses and notices. The obsolete upstream website, legacy image-building scaffold and sponsorship graphics are no longer duplicated in the active checkout; consult the upstream projects for their current documentation and support. The original source import remains available in the Git history for provenance.
 
 **Independent personal project. No affiliation, endorsement or official support from the RatOS team is implied.**

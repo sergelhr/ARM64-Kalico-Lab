@@ -167,21 +167,9 @@ scripts; do not install host Windows versions as a substitute.
 
 ## 5. Obtain ARM64 Kalico Lab source
 
-While the repository is private, use a GitHub account with explicitly
-granted read access. GitHub account passwords are not accepted for HTTPS Git.
-For a new VM, use an existing authorized SSH key or GitHub CLI with browser
-approval (do not put tokens in shell commands or repository URLs):
+The repository is public; no GitHub account or authentication is needed for a read-only clone. To contribute changes later, authenticate to GitHub using an authorized SSH key or GitHub CLI; never put tokens in repository URLs or shell commands.
 
-```bash
-sudo apt install -y gh
-gh auth login --hostname github.com --git-protocol https --web
-gh auth setup-git
-gh auth status
-```
-
-In a headless SSH session, copy the displayed device code and URL into a browser
-on Windows if Ubuntu cannot open it; complete authorization in the browser.
-Then clone the main branch:
+Clone the main branch:
 
 ```bash
 git clone --branch main --single-branch \
@@ -195,8 +183,7 @@ an unused detached worktree with `git worktree add --detach
 ~/ARM64-Kalico-Lab FETCH_HEAD` (run the command on one line). Do not reset a
 working checkout that contains local changes. Record the full commit hash for
 each build; for an exact release, select its reviewed commit instead of a
-moving branch. When public release access is available, authentication is not
-required for a public clone.
+moving branch.
 
 ## 6. Download and verify the original MainsailOS image
 
@@ -328,7 +315,7 @@ heat or print; do not automatically reflash already matching MCU firmware.
 | --- | --- |
 | Ubuntu ISO does not boot | Generation 2 DVD boot order, amd64 ISO checksum, Linux certificate template |
 | SSH connection fails | Start VM, obtain current DHCP IP from its console, check `systemctl status ssh` |
-| GitHub rejects credentials | Check private repo access and `gh auth status`; do not use account password |
+| GitHub prompts for credentials on clone | Verify the public repository URL; authentication is only needed for write access |
 | `Exec format error` | Repeat ARM64 Docker test and inspect QEMU registration |
 | `failed to setup loop device` | Check `sudo losetup -f`, loop module, free storage and running containers |
 | `At least 35 GiB free required` | Free or expand Ubuntu storage and verify real Windows VHDX space |
