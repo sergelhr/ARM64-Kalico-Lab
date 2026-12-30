@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+repo=/home/pi/ratos-configurator
+kalico=/home/pi/klipper
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+grep -Fx 'STAGE=phase2-configurator-preview' /etc/ratos-kalico-build
+[[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+[[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+[[ "$(as_pi git -C "$kalico" remote get-url origin)" == "$KALICO_REPO" ]]
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+[[ "$(readlink "$state/config/RatOS")" == "$repo/configuration" ]]
+# Candidate configuration files are read by the preview, not by live Kalico.
+as_pi python3 /files/patch_compatibility.py "$repo"
+as_pi git -C "$repo" diff --check
+# Use the actual Kalico virtualenv, including its matching Jinja version.
+report=$(mktemp)
+chmod 0644 "$report"
+as_pi env PYTHONDONTWRITEBYTECODE=1 /home/pi/klippy-env/bin/python /files/check_compatibility.py "$repo" "$kalico" > "$report"
+install -m 0644 "$report" /etc/ratos-kalico-compatibility.json
+cat /etc/ratos-kalico-compatibility.json
+rm -f -- "$report"
+# Recheck the real Phase 2 UI/API following the candidate source changes.
+set -a
+source /etc/ratos-kalico-configurator.env
+set +a
+as_pi env bash /files/smoke_configurator.sh "$repo/src"
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+[[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+[[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+sed -i 's/^STAGE=.*/STAGE=phase3-compatibility-preview/' /etc/ratos-kalico-build
+printf '%s\n' 'COMPATIBILITY_STATUS=candidate-only' 'HARDWARE_TESTED=no' >> /etc/ratos-kalico-build
+echo "Phase 3 host-only compatibility preview complete"

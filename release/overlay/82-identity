@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Fresh image only. No hostnamectl, no live mDNS service, no hardware I/O.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+bundle=/files/consolidated
+full=/usr/local/share/ratos-kalico-release
+manifest=/etc/ratos-kalico-build
+profile=$(cat /files/ratos-kalico-identity-profile)
+case "$profile" in
+    vcore) host=ratos-kalico;;
+    voron) host=ratos-voron;;
+    *) echo 'Unknown printer identity' >&2; exit 1;;
+esac
+grep -Fxq 'RELEASE_REVISION=phase10b-integrated-save-apply' "$manifest"
+theme=/home/pi/printer_data/config/.theme
+[[ ! -L "$theme" && ( ! -e "$theme" || -d "$theme" ) ]]
+for f in sidebar-logo.svg favicon-32x32.png default.json; do
+    [[ ! -e "$theme/$f" && ! -L "$theme/$f" ]]
+done
+# Use the actual upstream RatOS artwork, pinned to its public theme commit.
+# Do not install its old presets, macros, custom CSS or run upstream scripts.
+pin=692057f8f43ab4c915dfd03e734d4022d500787c
+work=$(mktemp -d)
+git -C "$work" init --quiet
+git -C "$work" remote add origin https://github.com/Rat-OS/RatOS-theme.git
+git -C "$work" fetch --quiet --depth 1 origin "$pin"
+[[ $(git -C "$work" rev-parse FETCH_HEAD) == "$pin" ]]
+git -C "$work" show "$pin:sidebar-logo.svg" > "$work/sidebar-logo.svg"
+git -C "$work" show "$pin:favicon-32x32.png" > "$work/favicon-32x32.png"
+[[ $(git hash-object "$work/sidebar-logo.svg") == c807a4441e7c7ab2168e7ef7fd956e55420ff61a ]]
+[[ $(git hash-object "$work/favicon-32x32.png") == 2720163e8615ed4576e7b2ae64c22f76a8cc68f5 ]]
+python3 "$bundle/release/identity/profile.py" "$profile" / "$theme"
+chown pi:pi "$theme" "$theme/default.json"
+chmod 0755 "$theme"
+chmod 0644 "$theme/default.json"
+install -o pi -g pi -m 0644 "$work/"{sidebar-logo.svg,favicon-32x32.png} "$theme/"
+rm -rf -- "$work"
+# The upstream HELLO_RATOS macro requests this exact Moonraker config URL.
+# Preview configuration has its own RatOS symlink, not the live config root.
+# Copy only the vetted artwork; never populate/replace printer.cfg or includes.
+welcome=/home/pi/printer_data/config/RatOS
+[[ ! -L "$welcome" && ( ! -e "$welcome" || -d "$welcome" ) ]]
+[[ ! -e "$welcome/Logo-white.png" && ! -L "$welcome/Logo-white.png" ]]
+install -d -o pi -g pi -m 0755 "$welcome"
+source_pin=9a820c035a4f112a5c78087ab343b5523be62831
+source_repo=/home/pi/ratos-configurator
+[[ $(runuser -u pi -- git -C "$source_repo" rev-parse HEAD) == "$source_pin" ]]
+runuser -u pi -- git -C "$source_repo" show "$source_pin:configuration/Logo-white.png" > "$welcome/Logo-white.png"
+[[ $(git hash-object "$welcome/Logo-white.png") == 69c10e3ae9845453f34ea712d022023833ee33e6 ]]
+chown pi:pi "$welcome/Logo-white.png"
+chmod 0644 "$welcome/Logo-white.png"
+# Informational RatOS welcome text, not the OS release identity.
+if [[ ! -e /etc/ratos-release && ! -L /etc/ratos-release ]]; then
+    printf '%s\n' 'MainsailOS 3.0.2 / RatOS-Kalico' > /etc/ratos-release
+fi
+# MainsailOS already contains Avahi; ensure the daemon is included when
+# an alternate base lacks it. Enable offline, never start it in chroot.
+if ! dpkg-query -W -f='${Status}' avahi-daemon 2>/dev/null | grep -Fxq 'install ok installed'; then
+    apt-get update
+    apt-get install -y --no-install-recommends avahi-daemon libnss-mdns
+fi
+# Override an explicit stale Avahi host-name only if the base set one.
+# The usual commented default tracks /etc/hostname automatically.
+if [[ -f /etc/avahi/avahi-daemon.conf ]]; then
+    sed -i -E '/^[[:space:]]*host-name[[:space:]]*=/d' /etc/avahi/avahi-daemon.conf
+fi
+systemctl --root=/ enable avahi-daemon.service
+install -d -m 0755 "$full/release/identity"
+install -m 0644 "$bundle/release/identity/"{profile.py,README.md} "$full/release/identity/"
+install -m 0755 "$bundle/release/identity/repair.sh" "$full/release/identity/"
+[[ $(cat /etc/hostname) == "$host" ]]
+sed -i 's/^RELEASE_REVISION=.*/RELEASE_REVISION=phase10c-printer-identity/;s/^LAN_HTTPS=.*/LAN_HTTPS=operator-setup-IP-and-mdns/' "$manifest"
+printf 'PRINTER_IDENTITY=%s\nHOSTNAME=%s\nMDNS_HOST=%s.local\nRATOS_THEME_COMMIT=%s\nWELCOME_LOGO=installed\n' "$profile" "$host" "$host" "$pin" >> "$manifest"
+echo "Phase 10C printer identity overlay complete: $host.local"
+# Boot only where a printer configuration exists (no automatic homing).
+# The service launcher still requires an installed qualified runtime or the
+# explicit Z-only commissioning profile. A fresh, unconfigured card is skipped.
+install -d -m 0755 /etc/systemd/system/klipper.service.d
+printf '[Unit]\nConditionPathExists=/home/pi/printer_data/config/printer.cfg\n' > /etc/systemd/system/klipper.service.d/96-configured-boot.conf
+systemctl --root=/ enable klipper.service
+sed -i 's/^RELEASE_REVISION=.*/RELEASE_REVISION=phase10d-z-hop/;s/^KLIPPER_BOOT=.*/KLIPPER_BOOT=enabled-when-configured/' "$manifest"
+printf '%s\n' 'FULL_HOMING=phase10d-real-z-reference' 'FULL_Z_HOP=mode-safe-machine-clearance' >> "$manifest"
+echo "Phase 10D Z-hop and configured boot overlay complete"
+

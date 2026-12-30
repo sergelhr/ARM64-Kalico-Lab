@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Run only in an offline, pristine MainsailOS 3.0.2 image via CustoPiZer.
+set -Ee -o pipefail
+export LC_ALL=C
+export DEBIAN_FRONTEND=noninteractive
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+
+die() { echo "Phase 1: $*" >&2; exit 1; }
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+
+[[ "$(dpkg --print-architecture)" == arm64 ]] || die "Expected ARM64"
+source /etc/os-release
+[[ "${VERSION_CODENAME:-}" == trixie ]] || die "Expected Debian Trixie"
+[[ "$(getent passwd pi | cut -d: -f6)" == /home/pi ]] || die "Unexpected base account"
+
+home=/home/pi
+src="$home/klipper"
+venv="$home/klippy-env"
+config="$home/printer_data/config"
+stage="$home/.ratos-kalico-stage"
+old_src="$home/.ratos-kalico-old-source"
+old_venv="$home/.ratos-kalico-old-venv"
+
+[[ -d "$src/.git" && -x "$venv/bin/python" ]] || die "Base firmware or virtualenv missing"
+[[ -f /etc/systemd/system/klipper.service && -f "$config/moonraker.conf" ]] || die "Base services missing"
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]] || die "Unexpected printer.cfg; use a pristine base image"
+[[ ! -e "$stage" && ! -e "$old_src" && ! -e "$old_venv" ]] || die "Unexpected staging paths"
+origin="$(as_pi git -C "$src" remote get-url origin)"
+[[ "${origin,,}" == "https://github.com/klipper3d/klipper.git" ]] || die "Unexpected base Klipper remote"
+[[ -z "$(as_pi git -C "$src" status --porcelain --untracked-files=normal)" ]] || die "Base Klipper checkout is not pristine"
+[[ "$KALICO_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "Invalid firmware pin"
+
+# The released MainsailOS image already contains the OS-level build dependencies.
+# Clone and verify the replacement before changing the service paths.
+as_pi git clone --branch "$KALICO_BRANCH" --single-branch "$KALICO_REPO" "$stage"
+as_pi git -C "$stage" checkout -B "$KALICO_BRANCH" "$KALICO_COMMIT"
+[[ "$(as_pi git -C "$stage" rev-parse HEAD)" == "$KALICO_COMMIT" ]] || die "Firmware pin mismatch"
+test -f "$stage/scripts/klippy-requirements.txt"
+
+# The image is offline; an unsuccessful build is discarded, never published.
+# Keep the original paths expected by MainsailOS, Moonraker and RatOS.
+mv -- "$src" "$old_src"
+mv -- "$venv" "$old_venv"
+mv -- "$stage" "$src"
+as_pi virtualenv -p python3 "$venv"
+as_pi "$venv/bin/python" -m pip install --no-cache-dir -r "$src/scripts/klippy-requirements.txt"
+as_pi "$venv/bin/python" -m pip check
+as_pi "$venv/bin/python" -c 'import cffi, greenlet, serial, jinja2, numpy, matplotlib, can'
+as_pi "$venv/bin/python" -m compileall -q "$src/klippy"
+# Do not precompile the native C helper with the runner's CPU flags.
+# Kalico will build it on the target Raspberry Pi.
+
+as_pi python3 /files/pin_moonraker.py "$config/moonraker.conf" "$KALICO_COMMIT"
+sed -i 's|^Description=Klipper .*|Description=Kalico 3D Printer Firmware (Phase 1)|;s|^Documentation=.*|Documentation=https://docs.kalico.gg/|' /etc/systemd/system/klipper.service
+
+# Do not install a printer.cfg or flash an MCU. A Phase 1 host is intentionally
+# unconfigured. Leave MainsailOS cloud-init/first-boot account relocation intact.
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]] || die "Unexpected printer configuration"
+[[ "$(as_pi git -C "$src" remote get-url origin)" == "$KALICO_REPO" ]] || die "Unexpected Kalico origin"
+[[ "$(as_pi git -C "$src" rev-parse HEAD)" == "$KALICO_COMMIT" ]] || die "Final firmware pin mismatch"
+# Remove only the two known backups inside this disposable image.
+rm -rf -- "$old_src" "$old_venv"
+cat > /etc/ratos-kalico-build <<EOF
+STAGE=phase1-host-only
+BASE_OS=MainsailOS
+BASE_VERSION=$MAINSAILOS_VERSION
+KALICO_COMMIT=$KALICO_COMMIT
+CONFIGURATOR_STATUS=pending-port
+EOF
+echo "Phase 1 host overlay complete (no MCU configuration installed)"

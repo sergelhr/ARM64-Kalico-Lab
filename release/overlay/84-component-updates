@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Phase 10E offline application updates, no services started.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+manifest=/etc/ratos-kalico-build
+grep -Fxq 'RELEASE_REVISION=phase10e-configurator-navigation' "$manifest"
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+root=/home/pi/mainsail
+sonar=/home/pi/sonar
+[[ -d "$root" && ! -L "$root" && -f "$root/index.html" && -d "$sonar/.git" ]]
+work=$(mktemp -d /home/pi/.mainsail-update.XXXXXX)
+chown pi:pi "$work"
+# Pin the official binary archive and verify its published SHA-256 digest.
+as_pi wget -q -O "$work/mainsail.zip" https://github.com/mainsail-crew/mainsail/releases/download/v2.20.0/mainsail.zip
+printf '%s  %s\n' d221290d60ccc4dc7e9de95588c853d9488f5c4534d688e628c4ee41ee1247db "$work/mainsail.zip" | sha256sum -c -
+as_pi mkdir "$work/new"
+as_pi python3 - "$work" <<'PY'
+import pathlib, stat, sys, zipfile
+root=pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(root/'mainsail.zip') as archive:
+    for item in archive.infolist():
+        path=pathlib.PurePosixPath(item.filename)
+        if path.is_absolute() or '..' in path.parts or stat.S_ISLNK(item.external_attr >> 16):
+            raise ValueError('Unsafe release archive member: '+item.filename)
+    archive.extractall(root/'new')
+assert (root/'new/index.html').is_file(), 'Mainsail archive root changed'
+PY
+# Keep the platform-supplied config, but not obsolete frontend assets.
+if [[ -f "$root/config.json" && ! -L "$root/config.json" ]]; then
+    as_pi cp "$root/config.json" "$work/new/config.json"
+fi
+as_pi mv "$root" "$work/old"
+as_pi mv "$work/new" "$root"
+rm -rf -- "$work"
+# Sonar 0.2.1 changes runtime Python and template/docs, not its installer.
+# Retain the existing service and user sonar.conf, keep a normal branch for
+# Moonraker Update Manager rather than a detached checkout.
+[[ $(as_pi git -C "$sonar" remote get-url origin) == https://github.com/mainsail-crew/sonar.git ]]
+[[ $(as_pi git -C "$sonar" symbolic-ref --short HEAD) == main ]]
+[[ -z $(as_pi git -C "$sonar" status --porcelain --untracked-files=no) ]]
+as_pi git -C "$sonar" fetch origin refs/tags/v0.2.1:refs/tags/v0.2.1
+[[ $(as_pi git -C "$sonar" rev-parse 'v0.2.1^{commit}') == d04dfa24b09e6c0a27f5c9aa375aa11d37146953 ]]
+as_pi git -C "$sonar" merge --ff-only v0.2.1
+[[ $(as_pi git -C "$sonar" rev-parse HEAD) == d04dfa24b09e6c0a27f5c9aa375aa11d37146953 ]]
+as_pi python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("/home/pi/sonar/sonar.py").read_text())'
+printf '%s\n' 'MAINSAIL_VERSION=v2.20.0' 'SONAR_VERSION=v0.2.1' 'SONAR_COMMIT=d04dfa24b09e6c0a27f5c9aa375aa11d37146953' >> "$manifest"
+echo 'Phase 10E pinned Mainsail and Sonar updates complete'

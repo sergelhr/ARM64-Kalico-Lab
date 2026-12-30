@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+repo=/home/pi/ratos-configurator
+kalico=/home/pi/klipper
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+report=/var/lib/ratos-kalico-phase5-review
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+guard() {
+    [[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+    [[ ! -e "$state/config/printer.cfg" && ! -L "$state/config/printer.cfg" ]]
+    [[ ! -e "$state/config/RatOS.cfg" && ! -L "$state/config/RatOS.cfg" ]]
+    [[ ! -e "$state/data/last-printer-settings.json" ]]
+    [[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+    [[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+}
+grep -Fx 'STAGE=phase4-generated-configuration-review' /etc/ratos-kalico-build
+[[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+guard
+[[ ! -e "$report" ]]
+install -d -o pi -g pi -m 0700 "$report"
+test -s "$repo/configuration/extruders/orbiter-2-5.cfg"
+test -s "$repo/configuration/hotends/rapido-2-uhf-pt1000.cfg"
+as_pi cp /files/phase5-review.test.ts "$repo/src/__tests__/"
+as_pi git -C "$repo" diff --check
+as_pi bash /files/phase5_generate.sh "$repo" "$kalico" "$report" /files /home/pi/klippy-env/bin/python
+# The Phase 5 assembly injects the scoped patch before the original Phase 2
+# production Next build. The real HTTP smoke test uses that compiled app.
+set -a
+source /etc/ratos-kalico-configurator.env
+set +a
+as_pi env bash /files/smoke_phase4_api.sh "$repo/src" "$report/generated-configs.json"
+guard
+sed -i 's/^STAGE=.*/STAGE=phase5-hardware-review/' /etc/ratos-kalico-build
+printf '%s\n' 'HARDWARE_PROFILE=ratrig-vcore32h-400-review' 'BEACON_STATUS=configuration-only-no-extension' >> /etc/ratos-kalico-build
+echo "Phase 5 hardware review complete; live printer activation remains blocked"

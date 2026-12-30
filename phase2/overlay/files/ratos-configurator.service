@@ -1,0 +1,28 @@
+[Unit]
+Description=RatOS Configurator (Kalico preview)
+After=network.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/ratos-configurator/src
+EnvironmentFile=/etc/ratos-kalico-configurator.env
+ExecStart=/usr/bin/node /home/pi/ratos-configurator/src/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/ratos-kalico-preview
+ReadWritePaths=/home/pi/ratos-configurator/src/build/cache
+InaccessiblePaths=-/run/dbus -/run/systemd/private
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

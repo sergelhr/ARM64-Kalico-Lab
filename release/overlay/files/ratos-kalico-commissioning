@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Install only the fixed Z commissioning profile. Never overwrites printer.cfg.
+set -Eeuo pipefail
+[[ $EUID -eq 0 ]] || { echo 'Run with sudo'; exit 2; }
+[[ "$*" == "install-z --heaters-isolated --z-wiring-verified --relay-output-disconnected --independent-power-off" ]] || {
+    echo 'Usage: sudo ratos-kalico-commissioning install-z --heaters-isolated --z-wiring-verified --relay-output-disconnected --independent-power-off'; exit 2;
+}
+grep -Fxq 'STAGE=consolidated-arm64-commissioning' /etc/ratos-kalico-build
+[[ "$(runuser -u pi -- git -C /home/pi/klipper rev-parse HEAD)" == d13618c659f49b1a9235c80a5b16fc4cc6967952 ]]
+if systemctl is-active --quiet klipper; then
+    echo 'Stop Klipper before installing the commissioning configuration.' >&2; exit 1
+fi
+cd /home/pi/printer_data/config
+[[ ! -e printer.cfg && ! -L printer.cfg && ! -e RatOS.cfg && ! -L RatOS.cfg ]]
+for id in usb-Klipper_stm32h723xx_btt-manta-m8p-20-if00 usb-Klipper_stm32f072xb_ldo-orbitool-o2s-t0-if00; do
+    [[ -L /dev/serial/by-id/"$id" && -c /dev/serial/by-id/"$id" ]]
+done
+root=/usr/local/share/ratos-kalico-commissioning
+(cd "$root" && sha256sum -c SHA256SUMS)
+# No overwrite, including a symlink racing the initial check.
+runuser -u pi -- bash -c 'set -o noclobber; umask 022; cat "$1" > printer.cfg' sh "$root/z-commissioning.cfg"
+echo 'Profile installed. Start Klipper explicitly when the printer is attended.'
+echo 'No homing, heaters, XY or extruder configured. Use RATOS_Z_ARM CONFIRM=1 and RATOS_Z_JOG DISTANCE=0.1 only with clear travel.'

@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Configurator LAN routes after NetworkManager changes
+After=nginx.service ratos-configurator.service
+ConditionPathExists=/etc/nginx/conf.d/ratos-kalico-lan.conf
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/share/ratos-kalico-release/release/lan/install.sh --refresh
+TimeoutStartSec=90

@@ -1,0 +1,4 @@
+# Exact serial identity from the observed CM5, assigned by 60-serial.rules.
+# No wildcard device selection, permission changes, serial interrogation or firmware flash.
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_BUS}=="usb", ENV{ID_SERIAL}=="Klipper_stm32h723xx_btt-manta-m8p-20", ENV{ID_USB_INTERFACE_NUM}=="00", SYMLINK+="RatOS/btt-manta-m8p-20"
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ENV{ID_BUS}=="usb", ENV{ID_SERIAL}=="Klipper_stm32f072xb_ldo-orbitool-o2s-t0", ENV{ID_USB_INTERFACE_NUM}=="00", SYMLINK+="RatOS/ldo-orbitool-o2s-t0"

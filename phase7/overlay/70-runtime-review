@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Host-only qualification. Never create a live config or start a printer.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+source /files/phase6b-versions.env
+repo=/home/pi/ratos-configurator
+kalico=/home/pi/klipper
+kenv=/home/pi/klippy-env
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+report=/var/lib/ratos-kalico-phase7-review
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+guard() {
+    [[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+    [[ ! -e "$state/config/printer.cfg" && ! -L "$state/config/printer.cfg" ]]
+    [[ ! -e "$state/config/RatOS.cfg" && ! -L "$state/config/RatOS.cfg" ]]
+    [[ ! -e "$state/data/last-printer-settings.json" && ! -L "$state/data/last-printer-settings.json" ]]
+    [[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" remote get-url origin)" == "$KALICO_REPO" ]]
+    [[ "$(as_pi git -C /home/pi/beacon_klipper rev-parse HEAD)" == "$BEACON_COMMIT" ]]
+    [[ "$(readlink -f "$kalico/klippy/extras/beacon.py")" == /home/pi/beacon_klipper/beacon.py ]]
+    [[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+}
+grep -Fx 'STAGE=phase6b-host-integrations-preview' /etc/ratos-kalico-build
+guard
+[[ ! -e "$report" && ! -L "$report" ]]
+install -d -o pi -g pi -m 0750 "$report"
+# This script only imports modules and executes the previously qualified mock
+# lifecycle. All motion-related candidates remain outside Kalico's search path
+# except during isolated subprocess imports.
+as_pi env PYTHONPATH="$kalico" PYTHONDONTWRITEBYTECODE=1 "$kenv/bin/python" \
+    /files/check_phase7_runtime.py "$repo" "$kalico" \
+    /var/lib/ratos-kalico-phase5-review/configuration-audit.json \
+    "$report/runtime-audit.json"
+# The report is complete before installing the sole cache-only extension.
+[[ ! -e "$kalico/klippy/extras/fastconfig.py" && ! -L "$kalico/klippy/extras/fastconfig.py" ]]
+as_pi ln -s "$repo/configuration/klippy/fastconfig.py" "$kalico/klippy/extras/fastconfig.py"
+as_pi sh -c 'grep -Fxq /klippy/extras/fastconfig.py "$1" || printf "%s\n" /klippy/extras/fastconfig.py >> "$1"' sh "$kalico/.git/info/exclude"
+as_pi env PYTHONPATH="$kalico" PYTHONDONTWRITEBYTECODE=1 "$kenv/bin/python" \
+    /files/check_phase7_runtime.py --verify-installed "$repo" "$kalico"
+guard
+as_pi git -C "$repo" diff --check
+sed -i 's/^STAGE=.*/STAGE=phase7a-runtime-review/' /etc/ratos-kalico-build
+printf '%s\n' 'RATOS_RUNTIME=fastconfig-linked-other-extras-staged' 'RATOS_MACROS=preserved-not-activated' 'RUNTIME_AUDIT=/var/lib/ratos-kalico-phase7-review/runtime-audit.json' >> /etc/ratos-kalico-build
+echo "Phase 7A host-only runtime review complete"

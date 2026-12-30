@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+repo=/home/pi/ratos-configurator
+app=$repo/src
+kalico=/home/pi/klipper
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+bundle=/files/consolidated
+manifest=/etc/ratos-kalico-build
+node=/opt/ratos-kalico-node-v22.24.0/bin
+as_pi() { runuser -u pi -- env HOME=/home/pi PATH="$node:/usr/local/bin:/usr/bin:/bin" "$@"; }
+guard() {
+    for cfg in "$config"/{printer,RatOS}.cfg "$state"/config/{printer,RatOS}.cfg; do
+        [[ ! -e "$cfg" && ! -L "$cfg" ]]
+    done
+    [[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+    grep -Fxq 'PrivateDevices=yes' /etc/systemd/system/ratos-configurator.service
+}
+grep -Fxq 'STAGE=phase7e-firmware-review' "$manifest"
+guard
+as_pi python3 "$bundle/phase7g/files/patch_protocol_ui.py" "$repo"
+as_pi python3 "$bundle/phase7h/patch_export.py" "$repo"
+as_pi python3 /files/extend_export.py "$repo"
+# No physical firmware report or user-specific config carried into a new image.
+install -d -o root -g root -m 0755 /var/lib/ratos-kalico-phase7g-review
+for name in protocol_review.py protocol_report.py; do
+    install -o root -g root -m 0644 "$bundle/phase7g/files/$name" /usr/local/lib/ratos-kalico/"$name"
+done
+install -m 0755 "$bundle/phase7g/files/ratos-kalico-protocol-review" /usr/local/sbin/ratos-kalico-protocol-review
+cd "$app"
+test -s build/BUILD_ID
+[[ ! -L build && -d build ]]
+rm -rf -- build
+set -a
+source /etc/ratos-kalico-configurator.env
+set +a
+as_pi env NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 pnpm build
+test -s build/BUILD_ID
+as_pi mkdir -p build/cache
+as_pi bash /files/smoke_consolidated.sh
+
+# Install only the source and offline regression tools for full RatOS. Do
+# not qualify a printer, enable Apply, write a live config or start Klippy.
+full_root=/usr/local/share/ratos-kalico-release
+install -d -o root -g root -m 0755 "$full_root/phase7h" "$full_root/release/full/apply"
+install -o root -g root -m 0644 "$bundle/phase7h/"{audit_candidate.py,fan-reference.json} "$full_root/phase7h/"
+install -o root -g root -m 0644 "$bundle/release/full/"{qualify.py,test_qualification.py,ratos_homing_phase10d.py,test_phase10d.py,PHASE10D.md,phase9d_z.py,phase9d_manta.py,phase9d_repeat.py,README.md} "$full_root/release/full/"
+install -o root -g root -m 0644 "$bundle/release/full/apply/"{worker.py,broker.py,first_apply.py,install-image.sh,install.sh,patch.py,apply.ts,test_apply.py,test_first_apply.py,test_native_save.py,README.md} "$full_root/release/full/apply/"
+as_pi env PYTHONDONTWRITEBYTECODE=1 RATOS_FASTCONFIG_SOURCE="$repo/configuration/klippy/fastconfig.py" /home/pi/klippy-env/bin/python -m unittest discover -s "$full_root/release/full" -p test_qualification.py -v
+as_pi env PYTHONDONTWRITEBYTECODE=1 RATOS_CONFIG_SOURCE="$repo/configuration" KALICO_NATIVE_PATH="$kalico" /home/pi/klippy-env/bin/python -m unittest discover -s "$full_root/release/full" -p test_phase10d.py -v
+as_pi env PYTHONDONTWRITEBYTECODE=1 KALICO_NATIVE_PATH="$kalico" /home/pi/klippy-env/bin/python -m unittest discover -s "$full_root/release/full/apply" -p test_native_save.py -v
+
+# Dedicated fixed Z profile; not selected automatically and no hardware I/O.
+root=/usr/local/share/ratos-kalico-commissioning
+install -d -m 0755 "$root"
+install -m 0644 /files/z-commissioning.cfg "$root/z-commissioning.cfg"
+install -m 0644 "$bundle/phase7h/fan-reference.json" "$root/legacy-fan-reference.json"
+(cd "$root" && sha256sum z-commissioning.cfg > SHA256SUMS)
+install -m 0755 /files/ratos-kalico-commissioning /usr/local/sbin/ratos-kalico-commissioning
+[[ ! -e "$kalico/klippy/extras/ratos_z_jog.py" && ! -L "$kalico/klippy/extras/ratos_z_jog.py" ]]
+install -m 0644 /files/ratos_z_jog.py "$root/ratos_z_jog.py"
+as_pi ln -s "$root/ratos_z_jog.py" "$kalico/klippy/extras/ratos_z_jog.py"
+as_pi sh -c 'printf "%s\n" "/klippy/extras/ratos_z_jog.py" >> "$1"' sh "$kalico/.git/info/exclude"
+as_pi env PYTHONPATH="$kalico" PYTHONDONTWRITEBYTECODE=1 /home/pi/klippy-env/bin/python - "$root/z-commissioning.cfg" <<'PY_NATIVE'
+from types import SimpleNamespace
+import sys
+from klippy.configfile import PrinterConfig
+from klippy.extras.ratos_z_jog import JogLimits, NAMES
+assert JogLimits().target(.1)==.1
+dummy=SimpleNamespace(lookup_object=lambda name: SimpleNamespace(ready_gcode_handlers={"SAVE_CONFIG":None}))
+parser=PrinterConfig(dummy)
+path=sys.argv[1]
+cfg=parser._build_config_wrapper(parser._read_config_file(path),path).fileconfig
+assert cfg.get("printer","kinematics")=="none"
+assert set(cfg.sections())=={"mcu","mcu toolboard_t0","printer","force_move","idle_timeout",
+    "temperature_sensor bed_monitor","temperature_sensor hotend_monitor","ratos_z_jog",
+    *NAMES,*("tmc2209 "+n for n in NAMES)}
+print("Native Kalico parser and Z extension import passed; no MCU objects instantiated.")
+PY_NATIVE
+# Retain the service and normal Moonraker IPC, but require operator startup.
+systemctl --root=/ disable klipper.service
+sed -i 's/^Description=.*/Description=Kalico 3D Printer Firmware (commissioning)/' /etc/systemd/system/klipper.service
+guard
+sed -i 's/^STAGE=.*/STAGE=consolidated-arm64-commissioning/' "$manifest"
+cat >> "$manifest" <<'MANIFEST'
+CONFIGURATION_EXPORT=browser-json-only-vcore400-voron350
+MCU_PROTOCOL_REVIEW=operator-initiated-native-read-only
+PHASE7G_STATUS=installed-target-test-pending
+PHASE7H_STATUS=export-installed-review-only
+PHASE7H_SIZE_FORMAT=number-string-xyz
+PHASE7H_BOARD_BADGES=historical-bench-report
+PHASE7H_DOWNLOAD=direct-http-timeout
+RELAY_CONTROL=excluded-from-commissioning-profile
+UPS_CONTROL=excluded-from-commissioning-profile
+Z_COMMISSIONING=installable-synchronized-relative-jogs-not-homed
+KLIPPER_BOOT=disabled-until-operator-start
+PRINTING=not-commissioned
+FULL_QUALIFICATION_TOOLS=packaged-operator-only
+FULL_FASTCONFIG=preconnect-safe-qualified-copy
+FULL_CONFIG_LAYOUT=qualified-split-v1
+FULL_NATIVE_SAVE_CONFIG=offline-regression-passed
+MANIFEST
+echo 'Consolidated ARM64 commissioning overlay complete'

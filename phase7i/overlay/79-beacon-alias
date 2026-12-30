@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Image-time install only. Never trigger the build host's udev devices.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+rule=/etc/udev/rules.d/99-ratos-kalico-beacon.rules
+[[ ! -e "$rule" && ! -L "$rule" ]]
+install -o root -g root -m 0644 /files/99-ratos-kalico-beacon.rules "$rule"
+printf '%s\n' 'BEACON_ALIAS_RULE=revh-model-alias-installed-not-probed' >> /etc/ratos-kalico-build
+echo "Phase 7I Beacon alias overlay installed; physical verification required"

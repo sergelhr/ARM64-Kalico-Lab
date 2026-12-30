@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Run only against the offline image after 10-kalico.
+set -Ee -o pipefail
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+
+die() { echo "Phase 2: $*" >&2; exit 1; }
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+repo=/home/pi/ratos-configurator
+state=/var/lib/ratos-kalico-preview
+config=/home/pi/printer_data/config
+[[ "$(dpkg --print-architecture)" == arm64 ]] || die "Expected ARM64"
+source /etc/os-release
+[[ "$VERSION_CODENAME" == trixie ]] || die "Expected Debian Trixie"
+grep -Fx "KALICO_COMMIT=$KALICO_COMMIT" /etc/ratos-kalico-build
+[[ "$(as_pi git -C /home/pi/klipper rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+[[ "$(as_pi git -C /home/pi/klipper remote get-url origin)" == "$KALICO_REPO" ]]
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]] || die "Unexpected printer.cfg"
+[[ ! -e "$repo" && ! -e "$state" && ! -e /etc/systemd/system/ratos-configurator.service ]] || die "Expected pristine Phase 1 image"
+apt-get update
+apt-get install -y --no-install-recommends nodejs npm
+npm install --global "pnpm@$PNPM_VERSION"
+node --version
+pnpm --version
+as_pi git clone --branch "$CONFIGURATOR_BRANCH" --single-branch "$CONFIGURATOR_REPO" "$repo"
+as_pi git -C "$repo" checkout --detach "$CONFIGURATOR_COMMIT"
+[[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+as_pi python3 /files/patch_configurator.py "$repo"
+install -d -o pi -g pi -m 0700 "$state" "$state/config" "$state/logs" "$state/data"
+as_pi ln -s "$repo/configuration" "$state/config/RatOS"
+install -m 0644 /files/ratos-kalico-configurator.env /etc/ratos-kalico-configurator.env
+install -m 0644 /files/ratos-configurator.service /etc/systemd/system/ratos-configurator.service
+# Never invoke upstream setup.sh, ratos-install.sh, migration, doctor, or Git hooks.
+cd "$repo/src"
+as_pi env CI=true NEXT_TELEMETRY_DISABLED=1 pnpm install --frozen-lockfile --store-dir /home/pi/.cache/ratos-pnpm-store
+# Do not export NODE_ENV=production until the dev dependencies have been installed.
+set -a
+source /etc/ratos-kalico-configurator.env
+set +a
+as_pi env NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 pnpm build
+test -s build/BUILD_ID
+as_pi mkdir -p build/cache
+# Smoke checks use the actual compiled Next app; no service start or hardware in chroot.
+as_pi env bash /files/smoke_configurator.sh "$repo/src"
+rm -rf -- /home/pi/.cache/ratos-pnpm-store
+apt-get clean
+# Enable without starting systemd in the chroot.
+systemctl --root=/ enable ratos-configurator.service
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+[[ "$(as_pi git -C /home/pi/klipper rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+[[ "$(as_pi git -C /home/pi/klipper remote get-url origin)" == "$KALICO_REPO" ]]
+if grep -Eiq '^\[update_manager[[:space:]]+ratos-configurator\]' "$config/moonraker.conf"; then
+    die "Unsafe upstream Configurator update manager found"
+fi
+cat > /etc/ratos-kalico-build <<MANIFEST
+STAGE=phase2-configurator-preview
+BASE_OS=MainsailOS
+BASE_VERSION=$MAINSAILOS_VERSION
+KALICO_COMMIT=$KALICO_COMMIT
+CONFIGURATOR_COMMIT=$CONFIGURATOR_COMMIT
+CONFIGURATOR_STATUS=preview-only
+NODE_VERSION=$(node --version)
+PNPM_VERSION=$PNPM_VERSION
+MANIFEST
+echo "Phase 2 preview overlay complete"

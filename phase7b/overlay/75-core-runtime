@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Core lifecycle review in a chroot; no live config, MCU, heater or motion.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+source /files/phase6b-versions.env
+repo=/home/pi/ratos-configurator
+kalico=/home/pi/klipper
+kenv=/home/pi/klippy-env
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+report=/var/lib/ratos-kalico-phase7b-review
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+guard() {
+    [[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+    [[ ! -e "$state/config/printer.cfg" && ! -L "$state/config/printer.cfg" ]]
+    [[ ! -e "$state/config/RatOS.cfg" && ! -L "$state/config/RatOS.cfg" ]]
+    [[ ! -e "$state/data/last-printer-settings.json" && ! -L "$state/data/last-printer-settings.json" ]]
+    [[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" remote get-url origin)" == "$KALICO_REPO" ]]
+    [[ "$(as_pi git -C /home/pi/moonraker rev-parse HEAD)" == "$MOONRAKER_TESTED_COMMIT" ]]
+    [[ "$(as_pi git -C /home/pi/beacon_klipper rev-parse HEAD)" == "$BEACON_COMMIT" ]]
+    [[ "$(readlink -f "$kalico/klippy/extras/beacon.py")" == /home/pi/beacon_klipper/beacon.py ]]
+    [[ "$(readlink -f "$kalico/klippy/extras/fastconfig.py")" == "$repo/configuration/klippy/fastconfig.py" ]]
+    [[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+    # Do not let the upstream operational CLI leak into the preview.
+    if as_pi sh -c 'command -v ratos >/dev/null 2>&1'; then
+        echo 'Unexpected operational RatOS CLI' >&2
+        return 1
+    fi
+    for name in beacon_adaptive_heat_soak beacon_mesh beacon_true_zero_correction beacon_user_z_offset ratos_homing resonance_generator ratos_hybrid_corexy; do
+        [[ ! -e "$kalico/klippy/extras/$name.py" && ! -L "$kalico/klippy/extras/$name.py" ]]
+        [[ ! -e "$kalico/klippy/extras/$name" && ! -L "$kalico/klippy/extras/$name" ]]
+    done
+}
+grep -Fx 'STAGE=phase7a-runtime-review' /etc/ratos-kalico-build
+guard
+[[ ! -e "$report" && ! -L "$report" ]]
+for name in ratos named_offsets; do
+    [[ ! -e "$kalico/klippy/extras/$name.py" && ! -L "$kalico/klippy/extras/$name.py" ]]
+    [[ ! -e "$kalico/klippy/extras/$name" && ! -L "$kalico/klippy/extras/$name" ]]
+done
+as_pi python3 - /var/lib/ratos-kalico-phase7-review/runtime-audit.json <<'PY'
+import json,sys
+data=json.load(open(sys.argv[1]))
+assert data["stage"]=="phase7a-runtime-review" and data["operational"] is False
+assert data["hardware_tested"] is False and data["linked_after_review"]==["fastconfig"]
+for name in ("ratos","named_offsets"):
+    assert data["extensions"][name]["import"]["result"]=="passed"
+PY
+install -d -o pi -g pi -m 0750 "$report"
+as_pi python3 /files/patch_phase7b.py "$repo"
+for name in ratos named_offsets; do
+    as_pi ln -s "$repo/configuration/klippy/$name.py" "$kalico/klippy/extras/$name.py"
+    as_pi sh -c 'grep -Fxq "$2" "$1" || printf "%s\n" "$2" >> "$1"' sh "$kalico/.git/info/exclude" "/klippy/extras/$name.py"
+done
+# Mandatory lifecycle tests use real Kalico dispatcher, gcode_move and Jinja
+# modules and FakePrinter/FakeToolhead. Both live config loaders must reject.
+as_pi env PYTHONPATH="$kalico" PYTHONDONTWRITEBYTECODE=1 "$kenv/bin/python" \
+    /files/check_phase7b.py "$repo" "$kalico" \
+    /var/lib/ratos-kalico-phase4-review/postprocessor-cli.ndjson "$report/core-runtime-audit.json"
+guard
+for name in ratos named_offsets; do
+    [[ "$(readlink -f "$kalico/klippy/extras/$name.py")" == "$repo/configuration/klippy/$name.py" ]]
+done
+as_pi git -C "$repo" diff --check
+sed -i 's/^STAGE=.*/STAGE=phase7b-core-runtime-review/;s/^RATOS_RUNTIME=.*/RATOS_RUNTIME=fastconfig-linked-core-linked-load-blocked/;s/^POSTPROCESSOR=.*/POSTPROCESSOR=offline-inspection-protocol-validated/' /etc/ratos-kalico-build
+printf '%s\n' 'CORE_RUNTIME_AUDIT=/var/lib/ratos-kalico-phase7b-review/core-runtime-audit.json' 'RATOS_CORE_LIVE_LOAD=blocked' >> /etc/ratos-kalico-build
+echo "Phase 7B host-only core runtime review complete"

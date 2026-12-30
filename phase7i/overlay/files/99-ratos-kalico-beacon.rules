@@ -1,0 +1,1 @@
+SUBSYSTEM=="tty", ENV{ID_VENDOR_ID}=="04d8", ENV{ID_MODEL_ID}=="e72b", ENV{ID_SERIAL_SHORT}=="?*", SYMLINK+="beacon"

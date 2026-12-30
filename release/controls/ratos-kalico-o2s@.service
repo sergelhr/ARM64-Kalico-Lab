@@ -1,0 +1,20 @@
+[Unit]
+Description=RatOS-Kalico Orbitool firmware request (%i)
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/share/ratos-kalico-controls/o2s-broker.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+Group=root
+UMask=0077
+RuntimeMaxSec=350
+TimeoutStopSec=15
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/ratos-kalico-firmware-review /run/ratos-kalico-flash
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK

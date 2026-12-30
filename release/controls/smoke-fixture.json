@@ -1,0 +1,125 @@
+{
+  "printer": "v-core-3-hybrid",
+  "size": 400,
+  "controlboard": "btt-manta-m8p-20",
+  "toolheads": [
+    {
+      "axis": "x",
+      "description": "The V-Core toolhead",
+      "extruder": "orbiter-2-5",
+      "toolboard": "ldo-orbitool-o2s",
+      "hotend": "rapido-2-uhf-pt1000",
+      "partFan": "4pin-toolboard",
+      "hotendFan": "2pin-toolboard",
+      "probe": "beacon",
+      "xEndstop": "endstop-toolboard",
+      "yEndstop": "endstop",
+      "thermistor": "PT1000",
+      "xAccelerometer": "toolboard",
+      "yAccelerometer": "toolboard",
+      "filamentSensor": {
+        "id": "orbiter-smart-sensor",
+        "connectedTo": "toolboard"
+      },
+      "toolNumber": 0
+    }
+  ],
+  "controllerFan": "2pin",
+  "performanceMode": false,
+  "stealthchop": false,
+  "standstillStealth": false,
+  "rails": [
+    {
+      "axis": "x",
+      "axisDescription": "The A axis motor for the toolhead, located at the rear left of the printer",
+      "current": 1.1,
+      "driver": "BTT-TMC2209-13",
+      "stepper": "LDO-42STH48-2504AC",
+      "rotationDistance": 40,
+      "homingSpeed": 50,
+      "voltage": 24,
+      "microstepping": 64,
+      "motorSlot": "MOTOR1"
+    },
+    {
+      "axis": "x1",
+      "axisDescription": "The B axis motor for the toolhead, located at the rear right of the printer",
+      "current": 1.1,
+      "driver": "BTT-TMC2209-13",
+      "stepper": "LDO-42STH48-2504AC",
+      "rotationDistance": 40,
+      "homingSpeed": 50,
+      "voltage": 24,
+      "microstepping": 64,
+      "motorSlot": "MOTOR5"
+    },
+    {
+      "axis": "y",
+      "axisDescription": "The left Y motor used for cartesian Y control in Hybrid CoreXY, located at the rear left of the printer",
+      "current": 1.1,
+      "driver": "BTT-TMC2209-13",
+      "stepper": "LDO-42STH48-2504AC",
+      "rotationDistance": 40,
+      "homingSpeed": 50,
+      "voltage": 24,
+      "microstepping": 64,
+      "motorSlot": "MOTOR2"
+    },
+    {
+      "axis": "y1",
+      "axisDescription": "The right Y motor used for cartesian Y control in Hybrid CoreXY, located at the rear right of the printer",
+      "current": 1.1,
+      "driver": "BTT-TMC2209-13",
+      "stepper": "LDO-42STH48-2504AC",
+      "rotationDistance": 40,
+      "homingSpeed": 50,
+      "voltage": 24,
+      "microstepping": 64,
+      "motorSlot": "MOTOR4"
+    },
+    {
+      "axis": "z",
+      "axisDescription": "The left Z motor for the kinematic bed",
+      "current": 1.1,
+      "driver": "BTT-TMC2209-13",
+      "stepper": "LDO-42STH48-2504AC",
+      "rotationDistance": 4,
+      "homingSpeed": 10,
+      "voltage": 24,
+      "microstepping": 64,
+      "motorSlot": "MOTOR6"
+    },
+    {
+      "axis": "z1",
+      "axisDescription": "The rear Z motor for the kinematic bed",
+      "current": 1.1,
+      "driver": "BTT-TMC2209-13",
+      "stepper": "LDO-42STH48-2504AC",
+      "rotationDistance": 4,
+      "voltage": 24,
+      "microstepping": 64,
+      "motorSlot": "MOTOR7"
+    },
+    {
+      "axis": "z2",
+      "axisDescription": "The right Z motor for the kinematic bed",
+      "current": 1.1,
+      "driver": "BTT-TMC2209-13",
+      "stepper": "LDO-42STH48-2504AC",
+      "rotationDistance": 4,
+      "voltage": 24,
+      "microstepping": 64,
+      "motorSlot": "MOTOR8"
+    },
+    {
+      "axis": "extruder",
+      "axisDescription": "The extruder motor used for pushing filament through the toolhead",
+      "rotationDistance": 0,
+      "current": 0.707,
+      "driver": "LDO-2240-UART",
+      "stepper": "LDO-36STH20-1004AHG",
+      "voltage": 24,
+      "microstepping": 64
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Final image-only setup: no systemd service start or device access in chroot.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+bundle=/files/consolidated
+full=/usr/local/share/ratos-kalico-release
+repo=/home/pi/ratos-configurator
+app=$repo/src
+node=/opt/ratos-kalico-node-v22.24.0/bin
+manifest=/etc/ratos-kalico-build
+helpers=/usr/local/share/ratos-kalico-controls
+units=/etc/systemd/system
+src=$bundle/release/controls
+as_pi() { runuser -u pi -- env HOME=/home/pi PATH="$node:/usr/local/bin:/usr/bin:/bin" "$@"; }
+grep -Fxq 'STAGE=consolidated-arm64-commissioning' "$manifest"
+grep -Fxq 'MCU_FLASHING=blocked' "$manifest"
+[[ ! -e "$helpers" && ! -L "$helpers" ]]
+# Reuse the exact reviewed UI patch chain, not live-system installers.
+as_pi python3 "$src/generate-catalogue.py" "$repo" > /tmp/phase10-catalogue.json
+cmp /tmp/phase10-catalogue.json "$src/firmware-catalogue.json"
+rm /tmp/phase10-catalogue.json
+for patch in patch.py patch-direct.py patch-both.py patch-catalogue.py; do
+    as_pi python3 "$src/$patch" "$repo"
+done
+as_pi python3 "$bundle/release/full/apply/patch.py" "$repo" --integrated
+# Display-only endstop badge fix; use current parsed board selection.
+as_pi python3 "$bundle/release/review/patch_endstops.py" "$repo"
+
+# This project's Manta user explicitly restored upstream PD14. Compile
+# that exact board profile by default; all other boards are unchanged.
+# No firmware binary is built or flashed here.
+pd14=$(mktemp -d)
+mkdir "$pd14/original" "$pd14/patched"
+cp "$src/"{compile-firmware.sh,firmware-check.py,o2s-broker.py} "$pd14/original/"
+panel="$app/components/setup-steps/mcu/flash.tsx"
+cp "$panel" "$pd14/original/flash.tsx"
+python3 "$bundle/release/relay/patch_pd14.py" "$pd14"
+install -o pi -g pi -m 0644 "$pd14/patched/flash.tsx" "$panel"
+# Source catalogue labels originally said activation was disabled.
+# Update only that explicit UI sentence now that Save & Apply is installed.
+sed -i 's/printer activation remains disabled/first printer activation requires cold qualification via Save \& Apply/' "$panel"
+
+test -s "$app/build/BUILD_ID"
+[[ ! -L "$app/build" ]]
+rm -rf -- "$app/build"
+set -a
+source /etc/ratos-kalico-configurator.env
+set +a
+cd "$app"
+# Exercise actual pinned data/endstops.ts through the new helper.
+as_pi cp "$bundle/release/review/test-review-endstops.ts" "$app/data/ratos-kalico-review-endstops.test.ts"
+as_pi pnpm exec tsx "$app/data/ratos-kalico-review-endstops.test.ts"
+as_pi rm "$app/data/ratos-kalico-review-endstops.test.ts"
+as_pi env NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 pnpm build
+test -s "$app/build/BUILD_ID"
+as_pi mkdir -p build/cache
+# Build the native CFFI helper while /home is writable, before the
+# unprivileged restricted USB worker is ever started.
+apt-get update
+apt-get install -y --no-install-recommends make gcc gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi dfu-util
+(
+    cd /home/pi/klipper
+    as_pi env PYTHONDONTWRITEBYTECODE=1 /home/pi/klippy-env/bin/python - <<'PY'
+from klippy import compat
+compat.install()
+from klippy import chelper
+chelper.get_ffi()
+PY
+)
+install -d -o root -g root -m 0755 "$helpers"
+for f in firmware-check.py usb_toolboard.py o2s-broker.py identify-worker.py catalogue.py catalogue_usb.py catalogue-identify.py catalogue-identify-worker.py catalogue-broker.py firmware-catalogue.json; do
+    install -o root -g root -m 0644 "$src/$f" "$helpers/$f"
+done
+install -m 0755 "$pd14/patched/compile-firmware.sh" "$src/catalogue-compile.py" "$helpers/"
+install -m 0644 "$pd14/patched/firmware-check.py" "$pd14/patched/o2s-broker.py" "$helpers/"
+rm -rf -- "$pd14"
+install -m 0644 "$src/arm-flash.py" "$helpers/flash_policy.py"
+install -m 0755 "$src/arm-flash.py" /usr/local/sbin/ratos-kalico-arm-flash
+for unit in ratos-kalico-{identify,o2s}.socket ratos-kalico-{identify,o2s}@.service; do
+    install -m 0644 "$src/$unit" "$units/$unit"
+done
+for pair in o2s:catalogue-broker identify:catalogue-identify-worker; do
+    service=${pair%:*}; worker=${pair#*:}
+    drop="$units/ratos-kalico-$service@.service.d"
+    install -d -m 0755 "$drop"
+    printf '[Service]\nExecStart=\nExecStart=/usr/bin/python3 -I /usr/local/share/ratos-kalico-controls/%s.py\n' "$worker" > "$drop/90-catalogue.conf"
+done
+as_pi python3 "$src/catalogue-rules.py" > /etc/udev/rules.d/99-ratos-kalico-catalogue.rules
+# Sockets and their runtime dirs are created on the real device at boot.
+# Never touch /dev, start an actual socket worker or trigger udev here.
+systemctl --root=/ enable ratos-kalico-o2s.socket ratos-kalico-identify.socket
+for d in controls lan relay phase10; do
+    install -d -m 0755 "$full/release/$d"
+    cp -a "$bundle/release/$d/." "$full/release/$d/"
+done
+chown -R root:root "$full/release/"{controls,lan,relay,phase10}
+install -m 0755 "$full/release/phase10/cpu-governor.sh" /usr/local/sbin/ratos-kalico-cpu-governor
+install -m 0644 "$full/release/phase10/ratos-kalico-cpu-governor.service" "$units/"
+systemctl --root=/ enable ratos-kalico-cpu-governor.service
+bash "$full/release/full/apply/install-image.sh"
+# Exercise real HTTP save/validation without accepting firmware operations.
+as_pi bash /files/smoke_phase10.sh
+for cfg in /home/pi/printer_data/config/{printer,RatOS}.cfg; do
+    [[ ! -e "$cfg" && ! -L "$cfg" ]]
+done
+sed -i 's/^MCU_FLASHING=blocked$/MCU_FLASHING=wizard-catalogue-stm32-direct/' "$manifest"
+cat >> "$manifest" <<'MANIFEST'
+RELEASE_REVISION=phase10b-integrated-save-apply
+XY_CONFIGURATION=native-hybrid-corexy-four-motors
+XY_PHYSICAL_COMMISSIONING=pending
+CONFIGURATION_SAVE=integrated-qualified-save-and-apply
+FIRST_ACTIVATION=attended-cold-qualification-required
+MCU_FIRMWARE_MENU=pinned-all-ratos-catalogue
+REVIEW_ENDSTOP_LABELS=current-board-selection
+QUALIFICATION_DEVICE_POLICY=prepare-path-visible-device-closed
+MANTA_STARTUP_PROFILE=pinned-RatOS-PD14
+MANTA_STARTUP_PINS=PD14
+CPU_GOVERNOR=performance-on-boot
+LAN_HTTPS=operator-setup-packaged
+MANIFEST
+echo 'Phase 10 native XY ARM64 overlay complete'

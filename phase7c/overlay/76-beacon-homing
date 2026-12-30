@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Host-only software review. No hardware construction or activated config.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+source /files/phase6b-versions.env
+repo=/home/pi/ratos-configurator
+kalico=/home/pi/klipper
+kenv=/home/pi/klippy-env
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+report=/var/lib/ratos-kalico-phase7c-review
+names=(ratos_homing beacon_mesh beacon_true_zero_correction beacon_user_z_offset ratos_beacon_compat)
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+guard() {
+    [[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+    [[ ! -e "$state/config/printer.cfg" && ! -L "$state/config/printer.cfg" ]]
+    [[ ! -e "$state/config/RatOS.cfg" && ! -L "$state/config/RatOS.cfg" ]]
+    [[ ! -e "$state/data/last-printer-settings.json" && ! -L "$state/data/last-printer-settings.json" ]]
+    [[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" remote get-url origin)" == "$KALICO_REPO" ]]
+    [[ "$(as_pi git -C /home/pi/moonraker rev-parse HEAD)" == "$MOONRAKER_TESTED_COMMIT" ]]
+    [[ "$(as_pi git -C /home/pi/beacon_klipper rev-parse HEAD)" == "$BEACON_COMMIT" ]]
+    [[ "$(readlink -f "$kalico/klippy/extras/beacon.py")" == /home/pi/beacon_klipper/beacon.py ]]
+    [[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+    for name in ratos named_offsets fastconfig; do
+        [[ "$(readlink -f "$kalico/klippy/extras/$name.py")" == "$repo/configuration/klippy/$name.py" ]]
+    done
+    for name in beacon_adaptive_heat_soak resonance_generator ratos_hybrid_corexy; do
+        [[ ! -e "$kalico/klippy/extras/$name.py" && ! -L "$kalico/klippy/extras/$name.py" ]]
+        [[ ! -e "$kalico/klippy/extras/$name" && ! -L "$kalico/klippy/extras/$name" ]]
+    done
+    if as_pi sh -c 'command -v ratos >/dev/null 2>&1'; then
+        echo 'Unexpected operational RatOS CLI' >&2
+        return 1
+    fi
+}
+grep -Fx 'STAGE=phase7b-core-runtime-review' /etc/ratos-kalico-build
+guard
+[[ ! -e "$report" && ! -L "$report" ]]
+for name in "${names[@]}"; do
+    [[ ! -e "$kalico/klippy/extras/$name.py" && ! -L "$kalico/klippy/extras/$name.py" ]]
+    [[ ! -e "$kalico/klippy/extras/$name" && ! -L "$kalico/klippy/extras/$name" ]]
+done
+as_pi python3 - "$repo" <<'PY'
+import hashlib,json,sys
+from pathlib import Path
+repo=Path(sys.argv[1])
+a=json.load(open("/var/lib/ratos-kalico-phase7b-review/core-runtime-audit.json"))
+assert a["stage"]=="phase7b-core-runtime-review" and a["operational"] is False
+assert a["lifecycle"]["live_loaders_rejected"] is True and a["lifecycle"]["simulated_moves"]==0
+expected={"fastconfig":"0d55e1d7641257bb4aa251f737864fe0cae0ba42391314a813d19bfdb5da3397",
+          "named_offsets":"a90017c8a539baf60447875054f5f165d59f971df10f0f251ddaba8d8f7a6765",
+          "ratos":"36c240d6aceed9a842faa191b5e842c3b98a3acfeb73382ddac50641020dc1c1"}
+assert a["source_sha256"]==expected
+for name,sha in expected.items():
+    assert hashlib.sha256((repo/"configuration/klippy"/(name+".py")).read_bytes()).hexdigest()==sha
+b=json.load(open("/var/lib/ratos-kalico-phase7-review/runtime-audit.json"))
+for name in ("ratos_homing","beacon_mesh","beacon_true_zero_correction","beacon_user_z_offset"):
+    assert b["extensions"][name]["import"]["result"]=="passed"
+PY
+install -d -o pi -g pi -m 0750 "$report"
+as_pi python3 /files/patch_phase7c.py "$repo" /files/ratos_beacon_compat.py
+for name in "${names[@]}"; do
+    as_pi ln -s "$repo/configuration/klippy/$name.py" "$kalico/klippy/extras/$name.py"
+    as_pi sh -c 'grep -Fxq "$2" "$1" || printf "%s\n" "$2" >> "$1"' sh "$kalico/.git/info/exclude" "/klippy/extras/$name.py"
+done
+as_pi env PYTHONPATH="$kalico" PYTHONDONTWRITEBYTECODE=1 "$kenv/bin/python" \
+    /files/check_phase7c.py "$repo" "$kalico" "$report/beacon-homing-audit.json" \
+    --candidate /var/lib/ratos-kalico-phase5-review/generated-configs.json
+guard
+for name in "${names[@]}"; do
+    [[ "$(readlink -f "$kalico/klippy/extras/$name.py")" == "$repo/configuration/klippy/$name.py" ]]
+done
+as_pi git -C "$repo" diff --check
+sed -i 's/^STAGE=.*/STAGE=phase7c-beacon-homing-review/;s/^RATOS_RUNTIME=.*/RATOS_RUNTIME=fastconfig-linked-core-and-beacon-helpers-linked-load-blocked/' /etc/ratos-kalico-build
+printf '%s\n' 'BEACON_HOMING_AUDIT=/var/lib/ratos-kalico-phase7c-review/beacon-homing-audit.json' 'RATOS_BEACON_LIVE_LOAD=blocked' 'RATOS_HOMING_LIVE_LOAD=blocked' >> /etc/ratos-kalico-build
+echo "Phase 7C host-only Beacon and homing review complete"

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Offline, pinned Moonraker updater adapter; leave the Git checkout pristine.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+manifest=/etc/ratos-kalico-build
+source_dir=/files/consolidated/release/update-manager
+root=/usr/local/share/ratos-kalico-update-manager
+repo=/home/pi/moonraker
+unit=/etc/systemd/system/moonraker.service
+[[ $(runuser -u pi -- git -C "$repo" rev-parse HEAD) == b559b9a81161f958a43c2f527b6ad96f73310d5d ]]
+# Require the stock service structure; don't guess a custom ExecStart.
+grep -Fxq 'ExecStart=/home/pi/moonraker-env/bin/python $MOONRAKER_ARGS' "$unit"
+install -d -o root -g root -m 0755 "$root" /etc/systemd/system/moonraker.service.d
+install -o root -g root -m 0644 "$source_dir/launch.py" "$source_dir/patch.py" "$root/"
+python3 "$root/patch.py" "$repo/moonraker/components/update_manager/update_manager.py" "$root/managed_update_manager.py"
+chmod 0644 "$root/managed_update_manager.py"
+# Test actual pinned module import in the installed environment, without
+# starting Moonraker, a server, or connecting to any MCU.
+runuser -u pi -- env PYTHONDONTWRITEBYTECODE=1 /home/pi/moonraker-env/bin/python - "$root" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import launch
+sys.path.insert(0, str(launch.HOME))
+sys.meta_path.insert(0, launch.ManagedFinder())
+from moonraker.components.update_manager import update_manager as module
+assert Path(module.__file__).resolve() == (launch.ROOT/'managed_update_manager.py').resolve()
+assert issubclass(module.ImageManagedKalico, module.BaseDeploy)
+assert not issubclass(module.ImageManagedKalico, module.AppDeploy)
+PY
+cat > /etc/systemd/system/moonraker.service.d/95-ratos-kalico-updater.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/home/pi/moonraker-env/bin/python /usr/local/share/ratos-kalico-update-manager/launch.py $MOONRAKER_ARGS
+EOF
+printf '%s\n' 'KALICO_UPDATE_MANAGER=image-managed-pinned' >> "$manifest"
+echo 'Phase 10E managed Kalico Update Manager complete'

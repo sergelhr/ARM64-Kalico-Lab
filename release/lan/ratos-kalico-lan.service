@@ -1,0 +1,17 @@
+[Unit]
+Description=First-boot RatOS-Kalico Configurator LAN access
+Wants=network-online.target nginx.service ratos-configurator.service
+After=network-online.target nginx.service ratos-configurator.service
+ConditionPathExists=!/etc/nginx/conf.d/ratos-kalico-lan.conf
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/share/ratos-kalico-release/release/lan/install.sh --automatic
+Restart=on-failure
+RestartSec=30s
+TimeoutStartSec=90s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

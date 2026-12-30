@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Offline conservative Debian/Raspberry Pi user-space upgrades before creating
+# virtual environments. CustoPiZer may not mount the firmware partition.
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+source /common.sh
+install_cleanup_trap
+[[ $(dpkg --print-architecture) == arm64 ]]
+. /etc/os-release
+[[ ${VERSION_CODENAME:-} == trixie ]]
+# No kernel, bootloader or firmware package update in a root-only chroot.
+# Temporary APT holds are removed immediately after this transaction.
+mapfile -t installed < <(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' | awk '$1=="ii" {print $2}')
+mapfile -t existing_holds < <(apt-mark showhold)
+held=()
+for p in "${installed[@]}"; do
+    case "$p" in linux-*|raspberrypi-kernel*|raspberrypi-bootloader*|raspi-firmware*|rpi-eeprom*|firmware-*|initramfs-tools*|flash-kernel*|u-boot*)
+        if ! printf '%s\n' "${existing_holds[@]}" | grep -Fxq "$p"; then held+=("$p"); fi;;
+    esac
+done
+apt-get update
+if ((${#held[@]})); then apt-mark hold "${held[@]}"; fi
+# Use the conservative APT upgrade (no removals or new dependencies).
+# Preserve local configuration files and do not autoremove.
+rc=0
+apt-get -y -o Dpkg::Options::=--force-confold upgrade || rc=$?
+if ((${#held[@]})); then apt-mark unhold "${held[@]}"; fi
+((rc == 0))
+dpkg --audit
+apt list --upgradable 2>/dev/null > /var/log/ratos-kalico-deferred-upgrades.log
+apt-get clean
+echo 'Phase 10E user-space system updates complete; boot packages deferred'

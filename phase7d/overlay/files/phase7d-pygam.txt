@@ -1,0 +1,7 @@
+# CPU-independent PyPI wheels, no changes to installed Kalico/Beacon requirements.
+# https://pypi.org/project/pygam/0.10.1/
+pygam==0.10.1 --hash=sha256:9c87f644e43b9a4fa5eacddeb8a0579d35208ddf3442c23d30433b67c4f22864
+# https://pypi.org/project/progressbar2/4.5.0/
+progressbar2==4.5.0 --hash=sha256:625c94a54e63915b3959355e6d4aacd63a00219e5f3e2b12181b76867bf6f628
+# https://pypi.org/project/python-utils/3.9.0/
+python-utils==3.9.0 --hash=sha256:a7719a5ef4bae7360d2a15c13b08c4e3c3e39b9df19bd16f119ff8d0cfeaafb7

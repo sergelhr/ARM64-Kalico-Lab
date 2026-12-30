@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Install only host components in the offline ARM64 preview image.
+set -Eeuo pipefail
+export DEBIAN_FRONTEND=noninteractive
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/phase6b-versions.env
+home=/home/pi
+kalico=$home/klipper
+kenv=$home/klippy-env
+beacon=$home/beacon_klipper
+screen=$home/KlipperScreen
+senv=$home/.KlipperScreen-env
+config=$home/printer_data/config
+as_pi() { runuser -u pi -- env HOME="$home" "$@"; }
+guard() {
+    [[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+    [[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+    [[ "$(as_pi git -C "$home/moonraker" rev-parse HEAD)" == "$MOONRAKER_TESTED_COMMIT" ]]
+}
+clone_pin() {
+    local repo=$1 branch=$2 sha=$3 target=$4
+    [[ "$sha" =~ ^[0-9a-f]{40}$ && ! -e "$target" && ! -L "$target" ]]
+    as_pi git clone --branch "$branch" --single-branch "$repo" "$target"
+    as_pi git -C "$target" checkout -B "$branch" "$sha"
+    [[ "$(as_pi git -C "$target" rev-parse HEAD)" == "$sha" ]]
+}
+grep -Fx 'STAGE=phase6-host-fixes-preview' /etc/ratos-kalico-build
+guard
+
+# Beacon's upstream installer also attempts a firmware update. Do not execute it.
+clone_pin "$BEACON_REPO" "$BEACON_BRANCH" "$BEACON_COMMIT" "$beacon"
+test -f "$beacon/beacon.py"
+test -f "$beacon/requirements.txt"
+# Preserve the Kalico dependency versions, including numpy; use a wheel for SciPy.
+as_pi "$kenv/bin/python" -m pip install --no-cache-dir --only-binary=:all: \
+    -c "$kalico/scripts/klippy-requirements.txt" \
+    -r "$beacon/requirements.txt" "scipy==$BEACON_SCIPY_VERSION"
+as_pi "$kenv/bin/python" -m pip check
+[[ ! -e "$kalico/klippy/extras/beacon.py" && ! -L "$kalico/klippy/extras/beacon.py" ]]
+as_pi ln -s "$beacon/beacon.py" "$kalico/klippy/extras/beacon.py"
+as_pi sh -c 'grep -Fxq /klippy/extras/beacon.py "$1" || printf "%s\n" /klippy/extras/beacon.py >> "$1"' sh "$kalico/.git/info/exclude"
+# Import only; do not instantiate any printer or probe objects.
+as_pi env PYTHONPATH="$kalico" PYTHONDONTWRITEBYTECODE=1 "$kenv/bin/python" -c 'from klippy import compat; compat.install(); import scipy; from klippy.extras import beacon; assert callable(beacon.load_config); print("Beacon host import passed")'
+
+# HDMI via the upstream Wayland/Cage backend. Installation is noninteractive
+# and does not run the upstream installer (which may reboot/change networking).
+clone_pin "$KLIPPERSCREEN_REPO" "$KLIPPERSCREEN_BRANCH" "$KLIPPERSCREEN_COMMIT" "$screen"
+mapfile -t packages < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["debian"]))' "$screen/scripts/system-dependencies.json")
+(( ${#packages[@]} > 0 ))
+for pkg in "${packages[@]}"; do [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]*$ ]]; done
+apt-get update
+apt-get install -y --no-install-recommends "${packages[@]}" \
+    python3-venv build-essential cmake libsystemd-dev cage seatd kbd
+[[ ! -e "$senv" && ! -L "$senv" ]]
+as_pi python3 -m venv "$senv"
+as_pi "$senv/bin/python" -m pip install --no-cache-dir -r "$screen/scripts/KlipperScreen-requirements.txt"
+as_pi "$senv/bin/python" -m pip check
+as_pi "$senv/bin/python" -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk; import cairo, requests, websocket; print("KlipperScreen dependencies imported")'
+[[ ! -e /etc/systemd/system/KlipperScreen.service && ! -L /etc/systemd/system/KlipperScreen.service ]]
+groupadd -f klipperscreen
+usermod -aG klipperscreen pi
+# The upstream unit uses a virtual terminal on the real device. Substitute
+# only the documented placeholders, never inspect chroot /dev for display.
+sed -e 's|KS_USER|pi|g' -e "s|KS_ENV|$senv|g" \
+    -e "s|KS_DIR|$screen|g" -e 's|KS_BACKEND|W|g' \
+    "$screen/scripts/KlipperScreen.service" > /etc/systemd/system/KlipperScreen.service
+chmod 0644 /etc/systemd/system/KlipperScreen.service
+! grep -Eq 'KS_(USER|ENV|DIR|BACKEND)' /etc/systemd/system/KlipperScreen.service
+[[ ! -e "$config/KlipperScreen.conf" && ! -L "$config/KlipperScreen.conf" ]]
+install -o pi -g pi -m 0644 /files/phase6b-KlipperScreen.conf "$config/KlipperScreen.conf"
+# Enable on target boot only. No graphical service is started in the chroot.
+systemctl --root=/ enable KlipperScreen.service
+
+as_pi python3 /files/configure_phase6b.py "$config/moonraker.conf" \
+    "$BEACON_COMMIT" "$KLIPPERSCREEN_COMMIT" "$MOONRAKER_TESTED_COMMIT"
+guard
+[[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+sed -i 's/^STAGE=.*/STAGE=phase6b-host-integrations-preview/;s/^BEACON_STATUS=.*/BEACON_STATUS=host-extension-installed-not-commissioned/' /etc/ratos-kalico-build
+printf '%s\n' "BEACON_COMMIT=$BEACON_COMMIT" "KLIPPERSCREEN_COMMIT=$KLIPPERSCREEN_COMMIT" "KLIPPERSCREEN_BACKEND=wayland-cage" "MOONRAKER_COMMIT=$MOONRAKER_TESTED_COMMIT" >> /etc/ratos-kalico-build
+echo "Phase 6B host integration installed. No printer config or firmware flash."

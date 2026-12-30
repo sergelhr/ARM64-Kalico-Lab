@@ -1,0 +1,8 @@
+[Unit]
+Description=Track DHCP, Wi-Fi and hostname changes for Configurator
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=20s
+Unit=ratos-kalico-lan-refresh.service
+[Install]
+WantedBy=timers.target

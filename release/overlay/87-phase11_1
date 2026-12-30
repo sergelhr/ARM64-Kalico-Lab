@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Install NetworkManager setup and fresh-image identity defaults, offline.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+manifest=/etc/ratos-kalico-build
+src=/files/consolidated/release/phase11_1
+root=/usr/local/share/ratos-kalico-release/release/phase11_1
+app=/home/pi/ratos-configurator
+node=/opt/ratos-kalico-node-v22.24.0/bin
+as_pi() { runuser -u pi -- env HOME=/home/pi PATH="$node:/usr/local/bin:/usr/bin:/bin" "$@"; }
+grep -Fxq 'RELEASE_REVISION=phase11-private-preview' "$manifest"
+apt-get update
+apt-get install -y --no-install-recommends python3-dbus network-manager dnsmasq-base
+install -d -o root -g root -m 0755 "$root"
+cp -a "$src/." "$root/"
+chown -R root:root "$root"
+install -d -m 0755 /etc/profile.d
+install -o root -g root -m 0644 "$src/ssh-banner.sh" /etc/profile.d/ratos-kalico-banner.sh
+for unit in "$src"/ratos-kalico-*.{socket,service,timer}; do
+    [[ -f "$unit" ]] || continue
+    install -m 0644 "$unit" /etc/systemd/system/
+done
+systemctl --root=/ enable ratos-kalico-network.socket ratos-kalico-lan-refresh.timer ratos-kalico-hotspot.service
+# On a standalone printer, Ethernet OR Wi-Fi is sufficient. Keep the
+# bounded wait for one active connection instead of all autoconnect attempts.
+install -d -m 0755 /etc/systemd/system/NetworkManager-wait-online.service.d
+cat > /etc/systemd/system/NetworkManager-wait-online.service.d/ratos-first-link.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/nm-online -q -t 15
+EOF
+chmod 0644 /etc/systemd/system/NetworkManager-wait-online.service.d/ratos-first-link.conf
+# Ship the same-machine migration tool and test it without any hardware.
+full=/usr/local/share/ratos-kalico-release/release/full
+install -m 0644 /files/consolidated/release/full/{migrate10d.py,test_migrate10d.py,MIGRATION11_2.md} "$full/"
+as_pi env PYTHONDONTWRITEBYTECODE=1 KALICO_NATIVE_PATH=/home/pi/klipper /home/pi/klippy-env/bin/python -m unittest discover -s "$full" -p test_migrate10d.py -v
+# No network, hardware or socket operation in the image builder.
+as_pi python3 "$src/patch.py" "$app"
+sed -i 's/^Description=.*/Description=RatOS Configurator (Kalico)/' /etc/systemd/system/ratos-configurator.service
+cd "$app/src"
+[[ -s build/BUILD_ID && ! -L build ]]
+rm -rf -- build
+set -a
+source /etc/ratos-kalico-configurator.env
+set +a
+as_pi env NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 pnpm build
+test -s build/BUILD_ID
+as_pi mkdir -p build/cache
+as_pi bash /files/smoke_phase10.sh
+# Validate actual installed Python dependencies; do not address the D-Bus service.
+python3 -c 'import dbus'
+sed -i 's/^RELEASE_REVISION=.*/RELEASE_REVISION=phase11.2-private-preview/; s/^RELEASE_VERSION=.*/RELEASE_VERSION=0.1.2-beta.1-dev/' "$manifest"
+printf '%s\n' 'NETWORK_CONFIGURATOR=networkmanager-candidate' 'MAINSAIL_EDITOR_RESTART=RESTART' 'BEACON_RESTART=ordered-reset-usb-settle-candidate' 'HOTSPOT=first-unconfigured-boot-no-lan' >> "$manifest"
+echo 'Phase 11.2 network and migration overlay complete'

@@ -1,0 +1,10 @@
+[Unit]
+Description=RatOS-Kalico CPU performance governor
+After=systemd-modules-load.service
+Before=klipper.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ratos-kalico-cpu-governor
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

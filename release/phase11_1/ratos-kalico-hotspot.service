@@ -1,0 +1,12 @@
+[Unit]
+Description=First-boot RatOS-Kalico setup hotspot (only without LAN)
+After=NetworkManager.service
+Wants=NetworkManager.service
+ConditionPathExists=!/home/pi/printer_data/config/printer.cfg
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/share/ratos-kalico-release/release/phase11_1/hotspot.py
+UMask=0077
+TimeoutStartSec=90
+[Install]
+WantedBy=multi-user.target

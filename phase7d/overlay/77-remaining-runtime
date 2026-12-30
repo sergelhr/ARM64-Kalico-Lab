@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+source /files/phase6b-versions.env
+repo=/home/pi/ratos-configurator
+kalico=/home/pi/klipper
+kenv=/home/pi/klippy-env
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+report=/var/lib/ratos-kalico-phase7d-review
+names=(beacon_adaptive_heat_soak resonance_generator)
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+guard() {
+    [[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+    [[ ! -e "$state/config/printer.cfg" && ! -L "$state/config/printer.cfg" ]]
+    [[ ! -e "$state/config/RatOS.cfg" && ! -L "$state/config/RatOS.cfg" ]]
+    [[ ! -e "$state/data/last-printer-settings.json" && ! -L "$state/data/last-printer-settings.json" ]]
+    [[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+    [[ "$(as_pi git -C "$kalico" remote get-url origin)" == "$KALICO_REPO" ]]
+    [[ "$(as_pi git -C /home/pi/moonraker rev-parse HEAD)" == "$MOONRAKER_TESTED_COMMIT" ]]
+    [[ "$(as_pi git -C /home/pi/beacon_klipper rev-parse HEAD)" == "$BEACON_COMMIT" ]]
+    [[ "$(readlink -f "$kalico/klippy/extras/beacon.py")" == /home/pi/beacon_klipper/beacon.py ]]
+    [[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+    for name in ratos named_offsets fastconfig ratos_homing beacon_mesh beacon_true_zero_correction beacon_user_z_offset ratos_beacon_compat; do
+        [[ "$(readlink -f "$kalico/klippy/extras/$name.py")" == "$repo/configuration/klippy/$name.py" ]]
+    done
+    if as_pi sh -c 'command -v ratos >/dev/null 2>&1'; then
+        echo 'Unexpected operational RatOS CLI' >&2
+        return 1
+    fi
+}
+grep -Fx 'STAGE=phase7c-beacon-homing-review' /etc/ratos-kalico-build
+for key in RATOS_CORE_LIVE_LOAD RATOS_BEACON_LIVE_LOAD RATOS_HOMING_LIVE_LOAD; do
+    grep -Fx "$key=blocked" /etc/ratos-kalico-build
+done
+guard
+[[ ! -e "$report" && ! -L "$report" ]]
+for name in "${names[@]}"; do
+    [[ ! -e "$kalico/klippy/extras/$name.py" && ! -L "$kalico/klippy/extras/$name.py" ]]
+    [[ ! -e "$kalico/klippy/extras/$name" && ! -L "$kalico/klippy/extras/$name" ]]
+done
+as_pi python3 - "$repo" <<'PY'
+import hashlib,json,sys
+from pathlib import Path
+repo=Path(sys.argv[1])
+a=json.load(open("/var/lib/ratos-kalico-phase7c-review/beacon-homing-audit.json"))
+assert a["stage"]=="phase7c-beacon-homing-review" and not a["operational"] and not a["hardware_tested"]
+assert a["lifecycle"]["live_loaders_rejected"] is True
+assert set(a["generated_configuration"]["unresolved"])=={"beacon_adaptive_heat_soak","resonance_generator"}
+for name,sha in a["sha256"].items():
+    assert hashlib.sha256((repo/"configuration/klippy"/(name+".py")).read_bytes()).hexdigest()==sha
+PY
+install -d -o pi -g pi -m 0750 "$report"
+as_pi "$kenv/bin/python" -m pip list --format=json > "$report/packages-before.json"
+as_pi "$kenv/bin/python" -m pip install --no-deps --only-binary=:all: --require-hashes --no-cache-dir --index-url https://pypi.org/simple -r /files/phase7d-pygam.txt
+as_pi "$kenv/bin/python" -m pip list --format=json > "$report/packages-after.json"
+as_pi "$kenv/bin/python" -m pip check
+python3 - "$report" <<'PY'
+import json,sys
+from pathlib import Path
+root=Path(sys.argv[1])
+def read(name): return {x["name"].lower():x["version"] for x in json.loads((root/name).read_text())}
+before,after=read("packages-before.json"),read("packages-after.json")
+pins={"pygam":"0.10.1","progressbar2":"4.5.0","python-utils":"3.9.0"}
+assert all(after.get(k)==v for k,v in before.items()), "An existing package changed"
+assert {k:v for k,v in after.items() if k not in before}=={k:v for k,v in pins.items() if k not in before}
+assert all(after[k]==v for k,v in pins.items())
+PY
+as_pi python3 /files/patch_phase7d.py "$repo"
+for name in "${names[@]}"; do
+    as_pi ln -s "$repo/configuration/klippy/$name.py" "$kalico/klippy/extras/$name.py"
+    as_pi sh -c 'grep -Fxq "$2" "$1" || printf "%s\n" "$2" >> "$1"' sh "$kalico/.git/info/exclude" "/klippy/extras/$name.py"
+done
+as_pi env PYTHONPATH="$kalico" PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 timeout 600 "$kenv/bin/python" \
+    /files/check_phase7d.py "$repo" "$kalico" "$report/remaining-runtime-audit.json" \
+    /var/lib/ratos-kalico-phase5-review/generated-configs.json
+guard
+for name in "${names[@]}"; do
+    [[ "$(readlink -f "$kalico/klippy/extras/$name.py")" == "$repo/configuration/klippy/$name.py" ]]
+done
+# The exact observed USB identities are installed for the next physical boot.
+# Never reload/trigger udev inside a build chroot.
+rule=/etc/udev/rules.d/99-ratos-kalico-board-aliases.rules
+[[ ! -e "$rule" && ! -L "$rule" ]]
+install -m 0644 /files/99-ratos-kalico-board-aliases.rules "$rule"
+grep -rqF 'Continue without firmware validation' "$repo/src/build/static"
+as_pi git -C "$repo" diff --check
+sed -i 's/^STAGE=.*/STAGE=phase7d-remaining-runtime-review/;s/^RATOS_RUNTIME=.*/RATOS_RUNTIME=fastconfig-linked-all-candidates-linked-live-load-blocked/' /etc/ratos-kalico-build
+printf '%s\n' 'CONFIGURATOR_UI=offline-local-preview-ui1-ui2' 'RATOS_DEVICE_ALIASES=exact-current-usb-identities' 'RATOS_HEAT_SOAK_LIVE_LOAD=blocked' 'RATOS_RESONANCE_LIVE_LOAD=blocked' 'REMAINING_RUNTIME_AUDIT=/var/lib/ratos-kalico-phase7d-review/remaining-runtime-audit.json' >> /etc/ratos-kalico-build
+echo "Phase 7D host-only remaining runtime review complete"

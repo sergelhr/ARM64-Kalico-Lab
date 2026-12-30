@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Offline host fix, validated on CM5 with Phase 5. No device activation.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+grep -Fx 'STAGE=phase5-hardware-review' /etc/ratos-kalico-build
+config=/home/pi/printer_data/config
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+getent group video >/dev/null
+id -nG pi | tr ' ' '\n' | grep -Fx video
+install -d -o root -g root -m 0755 /etc/udev/rules.d
+install -o root -g root -m 0644 /files/99-ratos-kalico-vcio.rules /etc/udev/rules.d/99-ratos-kalico-vcio.rules
+cmp /files/99-ratos-kalico-vcio.rules /etc/udev/rules.d/99-ratos-kalico-vcio.rules
+# udev will apply the rule on the target at boot. Never trigger host devices
+# or restart services inside CustoPiZer's offline image chroot.
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+sed -i 's/^STAGE=.*/STAGE=phase6-host-fixes-preview/' /etc/ratos-kalico-build
+echo "Phase 6 host fixes installed; live printer activation remains blocked"

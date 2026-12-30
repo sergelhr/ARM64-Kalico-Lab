@@ -1,0 +1,15 @@
+[Unit]
+Description=RatOS-Kalico root-only USB identity worker socket
+
+[Socket]
+ListenStream=/run/ratos-kalico-flash/identify.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

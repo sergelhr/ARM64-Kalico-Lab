@@ -1,0 +1,14 @@
+[Unit]
+Description=RatOS-Kalico NetworkManager request
+After=NetworkManager.service
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/share/ratos-kalico-release/release/phase11_1/network.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+UMask=0077
+RuntimeMaxSec=145
+NoNewPrivileges=yes
+PrivateTmp=yes

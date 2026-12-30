@@ -1,0 +1,15 @@
+[Unit]
+Description=RatOS-Kalico scoped Orbitool firmware control socket
+
+[Socket]
+ListenStream=/run/ratos-kalico-flash/o2s.sock
+SocketUser=root
+SocketGroup=pi
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

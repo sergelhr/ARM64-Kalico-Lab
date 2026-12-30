@@ -1,0 +1,36 @@
+{
+  "source": "Owner-provided RatRig-VCore32H-backup.zip, config/printer.cfg fan overrides plus config/RatOS.cfg inherited controller fan; unfinished machine, not independently electrically verified",
+  "part_fan": {
+    "section": "fan",
+    "options": {
+      "pin": "toolboard_t0:PB0",
+      "enable_pin": "toolboard_t0:PB14",
+      "tachometer_pin": "^toolboard_t0:PA14",
+      "tachometer_ppr": "2",
+      "tachometer_poll_interval": "0.0005",
+      "cycle_time": "0.00004",
+      "hardware_pwm": "False",
+      "shutdown_speed": "0"
+    }
+  },
+  "hotend_fan": {
+    "section": "heater_fan toolhead_cooling_fan",
+    "options": {
+      "pin": "!toolboard_t0:PB15",
+      "tachometer_pin": "^toolboard_t0:PB12",
+      "tachometer_ppr": "2",
+      "tachometer_poll_interval": "0.0005",
+      "heater": "extruder",
+      "shutdown_speed": "1"
+    }
+  },
+  "controller_fan": {
+    "section": "controller_fan controller_fan",
+    "options": {
+      "pin": "mcu:PF6"
+    }
+  },
+  "original_printer_cfg_override_review_only": "[fan]\npin: toolboard_t0:4p_fan_part_cooling_pin\nenable_pin: toolboard_t0:4p_fan_part_cooling_enable_pin\ntachometer_pin: ^toolboard_t0:4p_fan_part_cooling_tach_pin\ntachometer_ppr: 2\ntachometer_poll_interval: 0.0005\ncycle_time: 0.00004\nhardware_pwm: False\nshutdown_speed: 0\n\n[heater_fan toolhead_cooling_fan]\npin: !toolboard_t0:fan_toolhead_cooling_pin\ntachometer_pin: ^toolboard_t0:PB12\ntachometer_ppr: 2\ntachometer_poll_interval: 0.0005\n",
+  "automatically_merged": false,
+  "hardware_verified": false
+}

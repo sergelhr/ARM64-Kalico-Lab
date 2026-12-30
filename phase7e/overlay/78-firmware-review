@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+grep -Fx 'STAGE=phase7d-remaining-runtime-review' /etc/ratos-kalico-build
+grep -Fx 'NODE_VERSION=v22.24.0' /etc/ratos-kalico-build
+grep -Fx 'CONFIGURATOR_STATUS=preview-only' /etc/ratos-kalico-build
+grep -Fx 'PrivateDevices=yes' /etc/systemd/system/ratos-configurator.service
+[[ ! -e /home/pi/printer_data/config/printer.cfg && ! -L /home/pi/printer_data/config/printer.cfg ]]
+for wasm in scichart2d.wasm scichart3d.wasm scichart2d-nosimd.wasm scichart3d-nosimd.wasm; do test -s "/home/pi/ratos-configurator/src/public/$wasm"; done
+bash /files/install-firmware-review.sh
+grep -rqF 'Refresh firmware report' /home/pi/ratos-configurator/src/build/static
+sed -i 's/^STAGE=.*/STAGE=phase7e-firmware-review/;s/^CONFIGURATOR_UI=.*/CONFIGURATOR_UI=offline-local-preview-ui1-ui2-firmware-report/' /etc/ratos-kalico-build
+printf '%s\n' 'FIRMWARE_REVIEW=operator-initiated-identify-only' 'MCU_FLASHING=blocked' 'SCICHART_ASSETS=present-not-browser-tested' >> /etc/ratos-kalico-build
+echo 'Phase 7E host-only firmware review complete'

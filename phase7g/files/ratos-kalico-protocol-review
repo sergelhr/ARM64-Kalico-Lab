@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Manual operator invocation only, same lock as Phase 7E. No service changes.
+set -Eeuo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[[ $EUID -eq 0 ]] || { echo 'Run with sudo on the CM5' >&2; exit 1; }
+[[ $# == 1 && "$1" == --bench-isolated ]] || {
+    echo 'Confirm electrical isolation of all motor/heater outputs with --bench-isolated' >&2; exit 2;
+}
+manifest=/etc/ratos-kalico-build
+grep -Fxq 'CONFIGURATOR_STATUS=preview-only' "$manifest"
+grep -Fxq 'FIRMWARE_REVIEW=operator-initiated-identify-only' "$manifest"
+grep -Fxq 'MCU_PROTOCOL_REVIEW=operator-initiated-native-read-only' "$manifest"
+guard() {
+    for cfg in /home/pi/printer_data/config/{printer,RatOS}.cfg /var/lib/ratos-kalico-preview/config/{printer,RatOS}.cfg; do
+        [[ ! -e "$cfg" && ! -L "$cfg" ]] || { echo 'Printer configuration exists; refusing' >&2; return 1; }
+    done
+    [[ "$(systemctl show -p ActiveState --value klipper.service)" == inactive ]] || {
+        echo 'Stop klipper manually before this test' >&2; return 1;
+    }
+}
+guard
+report=/var/lib/ratos-kalico-firmware-review
+audit=/var/lib/ratos-kalico-phase7g-review
+for dir in "$report" "$audit"; do
+    [[ -d "$dir" && ! -L "$dir" && "$(stat -c '%u:%a' "$dir")" == 0:755 ]]
+done
+exec 9>/run/lock/ratos-kalico-firmware-review.lock
+flock -n 9 || { echo 'Another check is running'; exit 1; }
+boards=(btt-manta-m8p-20 ldo-orbitool-o2s-t0 beacon-revh)
+# Invalidate earlier observations, including the previous aggregate.
+rm -f -- "$report/btt-manta-m8p-20.json" "$report/ldo-orbitool-o2s-t0.json" "$audit/beacon-revh.json" "$audit/protocol-audit.json"
+tmp=$(mktemp "$audit/.review.XXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+failed=0
+for board in "${boards[@]}"; do
+    guard
+    rc=0
+    runuser -u pi -- env HOME=/home/pi PYTHONDONTWRITEBYTECODE=1 \
+        timeout --kill-after=5 50 /home/pi/klippy-env/bin/python /usr/local/lib/ratos-kalico/protocol_review.py "$board" > "$tmp" || rc=$?
+    # Validate stdout, including native result fields, before storing it.
+    python3 -I /usr/local/lib/ratos-kalico/protocol_report.py normalize "$tmp" "$board" "$rc"
+    if [[ "$board" == beacon-revh ]]; then dest=$audit; else dest=$report; fi
+    # Copy to a temp in the destination so rename is always atomic.
+    out=$(mktemp "$dest/.protocol.XXXXXXXX")
+    cat "$tmp" > "$out"
+    chmod 0644 "$out"
+    mv -T -- "$out" "$dest/$board.json"
+    cat "$dest/$board.json"
+    python3 -I /usr/local/lib/ratos-kalico/protocol_report.py passed "$dest/$board.json" || failed=1
+done
+guard
+python3 -I /usr/local/lib/ratos-kalico/protocol_report.py aggregate "$report" "$audit" > "$tmp"
+chmod 0644 "$tmp"
+mv -T -- "$tmp" "$audit/protocol-audit.json"
+cat "$audit/protocol-audit.json"
+exit "$failed"

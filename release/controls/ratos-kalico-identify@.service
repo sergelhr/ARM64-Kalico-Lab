@@ -1,0 +1,20 @@
+[Unit]
+Description=RatOS-Kalico unprivileged USB identity worker (%i)
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/share/ratos-kalico-controls/identify-worker.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=pi
+Group=pi
+SupplementaryGroups=dialout
+UMask=0077
+RuntimeMaxSec=70
+TimeoutStopSec=15
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK

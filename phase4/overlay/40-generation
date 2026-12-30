@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+source /files/versions.env
+source /files/configurator.env
+repo=/home/pi/ratos-configurator
+kalico=/home/pi/klipper
+config=/home/pi/printer_data/config
+state=/var/lib/ratos-kalico-preview
+report=/var/lib/ratos-kalico-phase4-review
+as_pi() { runuser -u pi -- env HOME=/home/pi "$@"; }
+grep -Fx 'STAGE=phase3-compatibility-preview' /etc/ratos-kalico-build
+[[ "$(as_pi git -C "$repo" rev-parse HEAD)" == "$CONFIGURATOR_COMMIT" ]]
+[[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+[[ "$(as_pi git -C "$kalico" remote get-url origin)" == "$KALICO_REPO" ]]
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+[[ ! -e "$state/config/printer.cfg" && ! -L "$state/config/printer.cfg" ]]
+[[ ! -e "$state/config/RatOS.cfg" && ! -L "$state/config/RatOS.cfg" ]]
+[[ ! -e "$state/data/last-printer-settings.json" ]]
+[[ ! -e "$report" ]]
+install -d -o pi -g pi -m 0700 "$report"
+as_pi python3 /files/patch_phase4.py "$repo"
+as_pi python3 /files/prepare_phase4.py "$repo" /files
+as_pi git -C "$repo" diff --check
+as_pi bash /files/phase4_generate.sh "$repo" "$kalico" "$report" /files /home/pi/klippy-env/bin/python
+# Reuse the Phase 2/3 production preview and its fail-closed tRPC allowlist.
+set -a
+source /etc/ratos-kalico-configurator.env
+set +a
+as_pi env bash /files/smoke_phase4_api.sh "$repo/src" "$report/generated-configs.json"
+[[ ! -e "$config/printer.cfg" && ! -L "$config/printer.cfg" ]]
+[[ ! -e "$state/config/printer.cfg" && ! -L "$state/config/printer.cfg" ]]
+[[ ! -e "$state/config/RatOS.cfg" && ! -L "$state/config/RatOS.cfg" ]]
+[[ ! -e "$state/data/last-printer-settings.json" ]]
+[[ "$(as_pi git -C "$kalico" rev-parse HEAD)" == "$KALICO_COMMIT" ]]
+[[ -z "$(as_pi git -C "$kalico" status --porcelain --untracked-files=no)" ]]
+# Do not link the limited CLI as 'ratos'; the production printer hook is blocked.
+# Do not link any RatOS extras or install the legacy migration/update manager.
+sed -i 's/^STAGE=.*/STAGE=phase4-generated-configuration-review/' /etc/ratos-kalico-build
+printf '%s\n' 'CONFIGURATION_GENERATION=synthetic-review-only' 'POSTPROCESSOR=offline-inspection-only' >> /etc/ratos-kalico-build
+echo "Phase 4 offline configuration generation and inspection complete"

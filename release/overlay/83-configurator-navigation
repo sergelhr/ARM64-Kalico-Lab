@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Install navigation and enable LAN provisioning offline. No hardware I/O.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+full=/usr/local/share/ratos-kalico-release/release/lan
+manifest=/etc/ratos-kalico-build
+theme=/home/pi/printer_data/config/.theme
+site=/etc/nginx/sites-enabled/mainsail
+grep -Fxq 'RELEASE_REVISION=phase10d-z-hop' "$manifest"
+[[ -f "$site" && -d "$theme" && ! -L "$theme" ]]
+[[ ! -e /etc/nginx/conf.d/ratos-kalico-lan.conf ]]
+[[ ! -e /etc/nginx/ratos-kalico-lan-route.conf ]]
+# Fail closed until first boot has discovered the actual LAN.
+printf '%s\n' 'return 503;' > /etc/nginx/ratos-kalico-lan-route.conf
+chmod 0644 /etc/nginx/ratos-kalico-lan-route.conf
+python3 "$full/navigation.py" "$site" "$theme"
+chown pi:pi "$theme/navi.json"
+chmod 0644 "$theme/navi.json"
+nginx -t
+install -m 0644 "$full/ratos-kalico-lan.service" /etc/systemd/system/
+systemctl --root=/ enable ratos-kalico-lan.service
+sed -i 's/^RELEASE_REVISION=.*/RELEASE_REVISION=phase10e-configurator-navigation/;s/^LAN_HTTPS=.*/LAN_HTTPS=disabled/' "$manifest"
+printf '%s\n' 'MAINSAIL_CONFIGURATOR_MENU=installed' 'LAN_HTTP=first-boot-direct-no-login' >> "$manifest"
+echo 'Phase 10E Configurator navigation overlay complete'

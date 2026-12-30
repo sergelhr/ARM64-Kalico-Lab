@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Phase 11 development identity and explicit read-only upstream check.
+set -Eeuo pipefail
+source /common.sh
+install_cleanup_trap
+manifest=/etc/ratos-kalico-build
+grep -Fxq 'KALICO_UPDATE_MANAGER=image-managed-pinned' "$manifest"
+grep -Fxq 'RELEASE_REVISION=phase10e-configurator-navigation' "$manifest"
+install -o root -g root -m 0755 /files/consolidated/release/phase11/check-update.py /usr/local/bin/ratos-kalico-check-update
+sed -i 's/^RELEASE_REVISION=.*/RELEASE_REVISION=phase11-private-preview/' "$manifest"
+printf '%s\n' 'RELEASE_VERSION=0.1.0-beta.1-dev' 'RELEASE_CHANNEL=private-preview' 'KALICO_UPSTREAM_CHECK=explicit-read-only' >> "$manifest"
+# Test imports and manifest parsing without calling the public network.
+python3 - <<'PY'
+import runpy
+from pathlib import Path
+m=runpy.run_path('/usr/local/bin/ratos-kalico-check-update')
+pin=m['image_pin'](Path('/etc/ratos-kalico-build'))
+assert m['report'](pin,pin)['status']=='matches'
+PY
+echo 'Phase 11 private preview overlay complete'

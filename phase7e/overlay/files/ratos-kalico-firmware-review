@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Explicit bench-only action. Never invoked by Next, never starts/stops a service.
+set -Eeuo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[[ $EUID -eq 0 ]] || { echo 'Run with sudo on the CM5' >&2; exit 1; }
+[[ $# -ge 1 && $# -le 2 && "$1" == --bench-isolated ]] || {
+    echo 'Confirm that heater and motor outputs are electrically isolated: sudo ratos-kalico-firmware-review --bench-isolated [board-id]' >&2; exit 2;
+}
+grep -Fxq 'CONFIGURATOR_STATUS=preview-only' /etc/ratos-kalico-build
+grep -Fxq 'FIRMWARE_REVIEW=operator-initiated-identify-only' /etc/ratos-kalico-build
+for cfg in /home/pi/printer_data/config/printer.cfg /var/lib/ratos-kalico-preview/config/printer.cfg /var/lib/ratos-kalico-preview/config/RatOS.cfg; do
+    [[ ! -e "$cfg" && ! -L "$cfg" ]] || { echo 'Operational configuration present; refusing' >&2; exit 1; }
+done
+[[ "$(systemctl show -p ActiveState --value klipper.service)" == inactive ]] || {
+    echo 'Klipper must be stopped manually while all heater/motor outputs are isolated.' >&2; exit 1;
+}
+report=/var/lib/ratos-kalico-firmware-review
+[[ -d "$report" && ! -L "$report" && "$(stat -c '%u:%a' "$report")" == 0:755 ]]
+exec 9>/run/lock/ratos-kalico-firmware-review.lock
+flock -n 9 || { echo 'Another check is running'; exit 1; }
+case "${2:-all}" in
+    all) boards=(btt-manta-m8p-20 ldo-orbitool-o2s-t0);;
+    btt-manta-m8p-20|ldo-orbitool-o2s-t0) boards=("$2");;
+    *) echo 'Unknown board'; exit 2;;
+esac
+tmp=$(mktemp "$report/.review.XXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+failed=0
+for board in "${boards[@]}"; do
+    [[ "$(systemctl show -p ActiveState --value klipper.service)" == inactive ]] || exit 1
+    # Invalidate the previous result before opening a device.
+    rm -f -- "$report/$board.json"
+    set +e
+    runuser -u pi -- env HOME=/home/pi PYTHONDONTWRITEBYTECODE=1 \
+        timeout --kill-after=5 45 /home/pi/klippy-env/bin/python /usr/local/lib/ratos-kalico/firmware_identify.py "$board" > "$tmp"
+    rc=$?
+    set -e
+    if [[ "$rc" != 0 ]]; then failed=1; fi
+    # Child output is untrusted. Strictly validate identity and keep report root-owned.
+    python3 - "$tmp" "$board" "$rc" <<'PY2'
+import datetime,json,sys
+from pathlib import Path
+p=Path(sys.argv[1]); board=sys.argv[2]; rc=int(sys.argv[3])
+try:
+    d=json.loads(p.read_text())
+    assert isinstance(d,dict) and d["board"]==board and d["host_commit"]=="d13618c659f49b1a9235c80a5b16fc4cc6967952"
+    assert d["status"] in ("identified","mcu-mismatch","unavailable") and d["protocol_compatible"] is None
+    assert (rc==0)==(d["status"]=="identified")
+except Exception:
+    d={"board":board,"host_commit":"d13618c659f49b1a9235c80a5b16fc4cc6967952","checked_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"status":"unavailable","protocol_compatible":None,"error":"Identification did not complete"}
+p.write_text(json.dumps(d,indent=2)+"\n")
+PY2
+    chmod 0644 "$tmp"
+    mv -T -- "$tmp" "$report/$board.json"
+    cat "$report/$board.json"
+    tmp=$(mktemp "$report/.review.XXXXXXXX")
+done
+[[ "$(systemctl show -p ActiveState --value klipper.service)" == inactive ]] || exit 1
+exit "$failed"
