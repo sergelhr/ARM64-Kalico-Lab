@@ -37,6 +37,24 @@ The earlier commissioning work included firmware identification, cold startup, h
 
 See [tested hardware, settings and commissioning evidence](release/phase11/TESTED-HARDWARE.md). Machine-specific overrides, relay startup pins, heater and motor settings must not be copied blindly.
 
+## Screenshots — V-Core 3.2H Hybrid 400
+
+Screenshots of the original 11.2 development image running on the owner's Raspberry Pi Compute Module 5.
+
+### Mainsail dashboard
+
+![Mainsail dashboard on the V-Core 3.2H 400](docs/screenshots/vcore-dashboard.webp)
+
+Printer dashboard with the RatOS welcome logo, Configurator navigation, temperatures, motion controls and fan status.
+
+### Kalico on ARM64 — system and update manager
+
+![Mainsail system and update manager showing Kalico on ARM64](docs/screenshots/kalico-system.webp)
+
+Kalico host and MCU versions, Beacon, MainsailOS 3.0.2 and the image-managed Kalico entry in Update Manager.
+
+These screenshots document the running development image, not full print qualification or validation of the post-import USB changes.
+
 ## Build your own ARM64 image — Windows 11 / Ubuntu VM
 
 The build runs locally on Linux, using Docker, CustoPiZer and QEMU to customize the original MainsailOS ARM64 image. The resulting image is for a Raspberry Pi / Compute Module, not the Windows PC or the VM. No GitHub Actions or paid CI minutes are needed.
