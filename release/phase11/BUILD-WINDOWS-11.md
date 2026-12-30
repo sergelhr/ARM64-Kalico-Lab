@@ -1,12 +1,12 @@
-# Building a RatOS-Kalico ARM64 image on Windows 11 with an Ubuntu VM
+# Building ARM64 Kalico Lab on Windows 11 with an Ubuntu VM
 
-This guide describes the local build workflow used for RatOS-Kalico. Windows
+This guide describes the local build workflow used for ARM64 Kalico Lab. Windows
 11 is the workstation, Ubuntu is the build host, and CustoPiZer customizes the
 original MainsailOS ARM64 image inside Docker. QEMU enables ARM64 programs to
 run during the build on an x86-64 PC. The resulting image is for a Raspberry Pi
 (or compatible Compute Module), not for the Windows PC or the Linux VM.
 
-This is the Phase 11 private-development workflow. An image build does not
+This is the local development workflow inherited from the 11.2 baseline. An image build does not
 activate a printer, qualify hardware or flash an MCU. No GitHub Actions minutes
 are required. The instructions assume a fresh dedicated VM; do not replace a
 working build environment unnecessarily.
@@ -53,7 +53,7 @@ See [Microsoft's Hyper-V installation guide](https://learn.microsoft.com/en-us/w
    against the Ubuntu SHA-256 checksums. The ISO is the guest OS, not the ARM64
    target image.
 2. In Hyper-V Manager, choose **New > Virtual Machine**. Use a descriptive name,
-   for example `RatOS-Kalico-Build`.
+   for example `ARM64-Kalico-Lab-Build`.
 3. Choose Generation 2, allocate RAM (prefer fixed memory during builds), and
    connect the network adapter to the **Default Switch** (NAT/DHCP). An external
    virtual switch may be used if the administrator requires a stable LAN address.
@@ -90,7 +90,7 @@ verify that the Hyper-V VM is running (Administrator PowerShell):
 
 ```powershell
 Get-VM
-Get-VMNetworkAdapter -VMName "RatOS-Kalico-Build" | Select-Object -ExpandProperty IPAddresses
+Get-VMNetworkAdapter -VMName "ARM64-Kalico-Lab-Build" | Select-Object -ExpandProperty IPAddresses
 ```
 
 From a normal Windows PowerShell, connect using the account you created:
@@ -167,7 +167,7 @@ scripts; do not install host Windows versions as a substitute.
 
 ## 5. Obtain ARM64 Kalico Lab source
 
-The repository is private during Phase 11. Use a GitHub account with explicitly
+While the repository is private, use a GitHub account with explicitly
 granted read access. GitHub account passwords are not accepted for HTTPS Git.
 For a new VM, use an existing authorized SSH key or GitHub CLI with browser
 approval (do not put tokens in shell commands or repository URLs):
@@ -200,13 +200,13 @@ required for a public clone.
 
 ## 6. Download and verify the original MainsailOS image
 
-Run in the Phase 11 checkout. The release lockfile defines the exact base
+Run in the ARM64 Kalico Lab checkout. The release lockfile defines the exact base
 archive URL and hash, currently MainsailOS 3.0.2 Raspberry Pi ARM64.
 
 ```bash
 cd ~/ARM64-Kalico-Lab
 source phase1/overlay/files/versions.env
-BASE="$HOME/RatOS-Kalico-builds/base"
+BASE="$HOME/ARM64-Kalico-Lab-builds/base"
 mkdir -p "$BASE"
 if [ ! -e "$BASE/input.img.xz" ]; then
   curl -fL --retry 3 "$MAINSAILOS_IMAGE_URL" -o "$BASE/input.img.xz.part" &&
@@ -216,7 +216,7 @@ printf '%s  %s\n' "$MAINSAILOS_IMAGE_SHA256" "$BASE/input.img.xz" | sha256sum -c
 ```
 
 Expected result: `input.img.xz: OK`. If verification fails, stop and obtain the
-correct base archive. Do not use a previous RatOS-Kalico image as the base and
+correct base archive. Do not use a previous customized lab image as the base and
 do not bypass the hash verification. The local build script decompresses the
 archive into a new workspace, leaving the original untouched.
 
@@ -233,7 +233,7 @@ sudo docker ps
 Start a persistent terminal so the job can run even if SSH disconnects:
 
 ```bash
-tmux new -s ratos-build11
+tmux new -s arm64-lab
 ```
 
 Inside tmux, run the following (choose `vcore` for the V-Core identity or
@@ -241,11 +241,11 @@ Inside tmux, run the following (choose `vcore` for the V-Core identity or
 
 ```bash
 cd ~/ARM64-Kalico-Lab
-WORK="$HOME/RatOS-Kalico-builds/phase11-$(date +%Y%m%d-%H%M%S)"
+WORK="$HOME/ARM64-Kalico-Lab-builds/build-$(date +%Y%m%d-%H%M%S)"
 echo "Build workspace: $WORK"
 sudo -v
 bash release/build-local.sh --printer vcore \
-  "$HOME/RatOS-Kalico-builds/base/input.img.xz" "$WORK"
+  "$HOME/ARM64-Kalico-Lab-builds/base/input.img.xz" "$WORK"
 ```
 
 Use a new empty workspace for every attempt. The wrapper validates the source,
@@ -257,7 +257,7 @@ step has failed; inspect CPU, memory and logs first.
 Detach tmux with **Ctrl+B**, then **D**. Reconnect from Windows with SSH and run:
 
 ```bash
-tmux attach -t ratos-build11
+tmux attach -t arm64-lab
 ```
 
 A successful build ends with `Build complete: .../output.img`. The output is
@@ -280,16 +280,16 @@ an XZ archive, keeping the raw image for rollback and verification:
 
 ```bash
 xz -T4 -6 -v -k output.img
-mv output.img.xz RatOS-Kalico-Phase11-arm64.img.xz
-xz -t RatOS-Kalico-Phase11-arm64.img.xz
-sha256sum RatOS-Kalico-Phase11-arm64.img.xz \
-  > RatOS-Kalico-Phase11-arm64.img.xz.sha256
+mv output.img.xz ARM64-Kalico-Lab-arm64.img.xz
+xz -t ARM64-Kalico-Lab-arm64.img.xz
+sha256sum ARM64-Kalico-Lab-arm64.img.xz \
+  > ARM64-Kalico-Lab-arm64.img.xz.sha256
 ls -lh *.xz*
 ```
 
 Reduce the compression threads on a low-memory VM. If desired, independently
 check that the decompressed bytes match the original image with
-`xz -dc RatOS-Kalico-Phase11-arm64.img.xz | sha256sum` and compare against
+`xz -dc ARM64-Kalico-Lab-arm64.img.xz | sha256sum` and compare against
 `output.img.sha256`. Do not interrupt a running compression and treat a partial
 archive as complete.
 
@@ -301,12 +301,12 @@ example timestamp:
 
 ```powershell
 # Replace the example Ubuntu directory with the actual completed workspace.
-$Remote = "/home/builduser/RatOS-Kalico-builds/phase11-YYYYMMDD-HHMMSS"
+$Remote = "/home/builduser/ARM64-Kalico-Lab-builds/build-YYYYMMDD-HHMMSS"
 $Dest = "$HOME\Downloads"
-scp "${VmUser}@${VmIP}:${Remote}/RatOS-Kalico-Phase11-arm64.img.xz" "$Dest"
-scp "${VmUser}@${VmIP}:${Remote}/RatOS-Kalico-Phase11-arm64.img.xz.sha256" "$Dest"
-(Get-FileHash "$Dest\RatOS-Kalico-Phase11-arm64.img.xz" -Algorithm SHA256).Hash
-Get-Content "$Dest\RatOS-Kalico-Phase11-arm64.img.xz.sha256"
+scp "${VmUser}@${VmIP}:${Remote}/ARM64-Kalico-Lab-arm64.img.xz" "$Dest"
+scp "${VmUser}@${VmIP}:${Remote}/ARM64-Kalico-Lab-arm64.img.xz.sha256" "$Dest"
+(Get-FileHash "$Dest\ARM64-Kalico-Lab-arm64.img.xz" -Algorithm SHA256).Hash
+Get-Content "$Dest\ARM64-Kalico-Lab-arm64.img.xz.sha256"
 ```
 
 Compare the two SHA-256 values (letter case is irrelevant). Transfer privately
@@ -340,7 +340,7 @@ Useful commands (in Ubuntu):
 
 ```bash
 df -h "$HOME"
-du -h --max-depth=1 ~/RatOS-Kalico-builds | sort -h
+du -h --max-depth=1 ~/ARM64-Kalico-Lab-builds | sort -h
 sudo docker system df
 sudo docker ps
 ```
@@ -349,7 +349,7 @@ Only after confirming no build is active, review old intermediate raw inputs
 and remove them individually with confirmation:
 
 ```bash
-find ~/RatOS-Kalico-builds -mindepth 2 -maxdepth 2 -type f \
+find ~/ARM64-Kalico-Lab-builds -mindepth 2 -maxdepth 2 -type f \
   -name input.img -ok sudo rm -- {} \;
 ```
 
