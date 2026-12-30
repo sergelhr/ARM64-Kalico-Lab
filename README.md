@@ -37,30 +37,156 @@ The earlier commissioning work included firmware identification, cold startup, h
 
 See [tested hardware, settings and commissioning evidence](release/phase11/TESTED-HARDWARE.md). Machine-specific overrides, relay startup pins, heater and motor settings must not be copied blindly.
 
-## Build your own ARM64 image
+## Build your own ARM64 image — Windows 11 / Ubuntu VM
 
-The current build method uses a dedicated Ubuntu Linux machine or a Windows 11 Hyper-V Ubuntu VM. No GitHub Actions are required.
+The build runs locally on Linux, using Docker, CustoPiZer and QEMU to customize the original MainsailOS ARM64 image. The resulting image is for a Raspberry Pi / Compute Module, not the Windows PC or the VM. No GitHub Actions or paid CI minutes are needed.
 
-- [Windows 11 and Ubuntu VM build guide](release/phase11/BUILD-WINDOWS-11.md)
-- [Local build and commissioning instructions](release/README.md)
-- [Configuration migration and rollback guide](release/full/MIGRATION11_2.md)
-- [Version pins](phase1/overlay/files/versions.env)
+For more detail, see the [complete Windows 11 / Ubuntu VM guide](release/phase11/BUILD-WINDOWS-11.md), [local commissioning guide](release/README.md) and [configuration migration and rollback guide](release/full/MIGRATION11_2.md).
 
-A local build requires a verified original ARM64 MainsailOS image, Docker, QEMU ARM64 emulation, Git, Bash, Python 3 and sufficient disk space (at least 35 GiB free; 50 GiB or more recommended).
+### 1. Create a build VM
 
-From the repository root, offline source validation is available:
+| Requirement | Recommended configuration |
+| --- | --- |
+| Windows host | Windows 11 Pro or Enterprise, x86-64, Hyper-V enabled |
+| Linux guest | Ubuntu 24.04 LTS amd64 |
+| Virtual CPUs | 6–12, depending on host capacity |
+| VM RAM | 8 GiB minimum recommended; 12–16 GiB preferred |
+| VM disk | 150 GiB VHDX on SSD; adequate free space on the Windows host |
+| Free Linux disk space | At least 35 GiB per build; 50 GiB or more preferred |
+| Network | Internet access and SSH |
+
+In Administrator PowerShell, enable Hyper-V if it is not already enabled:
+
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
+```
+
+Restart Windows when prompted. In Hyper-V Manager, create a Generation 2 VM, attach the verified [Ubuntu amd64 ISO](https://ubuntu.com/download), select the Microsoft UEFI Certificate Authority Secure Boot template, connect the Default Switch and install Ubuntu. Enable hardware virtualization in UEFI/BIOS if required. A working Ubuntu build VM can be reused; there is no need to create a new one.
+
+### 2. Connect to Ubuntu from Windows
+
+In the Ubuntu console:
 
 ```bash
+sudo apt update
+sudo apt install -y openssh-server
+sudo systemctl enable --now ssh
+hostname -I
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+In Windows PowerShell, replace the example values with the actual Ubuntu username and VM IPv4 address:
+
+```powershell
+$VmUser = "builduser"
+$VmIP = "172.20.100.10"
+ssh "$VmUser@$VmIP"
+```
+
+Verify the SSH host fingerprint against the VM console before trusting it. A Hyper-V Default Switch address may change after a reboot.
+
+### 3. Install Docker and ARM64 emulation
+
+Run the following inside Ubuntu. If Docker is already installed and working, retain that installation instead of mixing Docker package sources.
+
+```bash
+sudo apt update
+sudo apt install -y git curl ca-certificates python3 xz-utils tmux \
+  docker.io qemu-user-static binfmt-support
+sudo systemctl enable --now docker
+sudo update-binfmts --enable qemu-aarch64
+cat /proc/sys/fs/binfmt_misc/qemu-aarch64
+sudo docker run --rm --platform linux/arm64 ubuntu:24.04 uname -m
+sudo modprobe loop
+sudo losetup -f
+sudo docker pull ghcr.io/octoprint/custopizer:main
+```
+
+The ARM64 container must print `aarch64` even on an x86-64 host. Use a dedicated VM without printer or unrelated removable drives attached: CustoPiZer uses privileged Docker access to mount image partitions. The container's `main` tag is mutable; record its resolved digest for reproducibility.
+
+### 4. Clone the source and verify the base image
+
+While this repository is private, access must be authorized. Use an existing Git credential or GitHub CLI (`gh auth login --web`, followed by `gh auth setup-git`); see the detailed guide. Public clones will not require authentication if the repository is made public.
+
+```bash
+git clone https://github.com/sergelhr/ARM64-Kalico-Lab.git
+cd ARM64-Kalico-Lab
+git rev-parse HEAD
+
+source phase1/overlay/files/versions.env
+BASE="$HOME/ARM64-Kalico-Lab-builds/base"
+mkdir -p "$BASE"
+if [ ! -e "$BASE/input.img.xz" ]; then
+  curl -fL --retry 3 "$MAINSAILOS_IMAGE_URL" -o "$BASE/input.img.xz.part" &&
+    mv "$BASE/input.img.xz.part" "$BASE/input.img.xz"
+fi
+printf '%s  %s\n' "$MAINSAILOS_IMAGE_SHA256" "$BASE/input.img.xz" | sha256sum -c -
+```
+
+Proceed only if the checksum is `OK`. The [version lockfile](phase1/overlay/files/versions.env) specifies the original MainsailOS archive and checksum. Never use a previously customized lab image as the base.
+
+### 5. Build locally in a persistent terminal
+
+Check available resources first:
+
+```bash
+free -h
+df -h "$HOME"
+sudo docker ps
 bash release/validate.sh
+tmux new -s arm64-lab
 ```
 
-The image build is a separate, explicit command:
+The validation command is offline source validation, not an image build. Inside tmux, assuming the source was cloned into your home directory:
 
 ```bash
-bash release/build-local.sh --printer vcore /path/to/verified-input.img.xz /path/to/new-empty-build-directory
+cd ~/ARM64-Kalico-Lab
+WORK="$HOME/ARM64-Kalico-Lab-builds/build-$(date +%Y%m%d-%H%M%S)"
+echo "Build directory: $WORK"
+sudo -v
+bash release/build-local.sh --printer vcore \
+  "$HOME/ARM64-Kalico-Lab-builds/base/input.img.xz" "$WORK"
 ```
 
-The historical source directories are retained because the consolidated build scripts depend on them. Their presence does not imply that every historical procedure is recommended for current installations.
+Choose `--printer voron` if preparing the Voron identity instead (not physically qualified). The profile option selects the initial identity; it does not establish hardware qualification.
+
+The build can take several hours under QEMU. Detach from tmux with **Ctrl+B**, then **D**; reconnect with `tmux attach -t arm64-lab`. To monitor the journal from another SSH session:
+
+```bash
+tail -f "$(ls -t ~/ARM64-Kalico-Lab-builds/build-*/build.log | head -1)"
+```
+
+On success, the wrapper reports `Build complete: .../output.img` and creates `output.img.sha256`. Use a new empty workspace for each attempt.
+
+### 6. Verify, compress and transfer the image
+
+After the build completes successfully, in the same tmux shell (or substitute the actual build directory):
+
+```bash
+cd "$WORK"
+sha256sum -c output.img.sha256
+xz -T2 -6 -k -v output.img
+mv output.img.xz ARM64-Kalico-Lab-arm64.img.xz
+xz -t ARM64-Kalico-Lab-arm64.img.xz
+sha256sum ARM64-Kalico-Lab-arm64.img.xz > ARM64-Kalico-Lab-arm64.img.xz.sha256
+```
+
+Proceed only if the raw image checksum is OK and both compression commands succeed. Keep the original raw image until the compressed image is verified.
+
+From Windows PowerShell, with the SSH username and IP set above, replace the example remote directory with the actual build directory:
+
+```powershell
+$Remote = "/home/builduser/ARM64-Kalico-Lab-builds/build-YYYYMMDD-HHMMSS"
+$Dest = "$HOME\Downloads"
+scp "${VmUser}@${VmIP}:${Remote}/ARM64-Kalico-Lab-arm64.img.xz" "$Dest"
+scp "${VmUser}@${VmIP}:${Remote}/ARM64-Kalico-Lab-arm64.img.xz.sha256" "$Dest"
+Get-FileHash "$Dest\ARM64-Kalico-Lab-arm64.img.xz" -Algorithm SHA256
+Get-Content "$Dest\ARM64-Kalico-Lab-arm64.img.xz.sha256"
+```
+
+Compare the two SHA-256 values before using [Raspberry Pi Imager](https://www.raspberrypi.com/software/) to write the custom image to spare compatible boot media. Writing an image erases the selected storage device; double-check its identity and keep your working system and machine configuration backups. A completed build does not qualify hardware or authorize an automatic MCU reflash.
+
+The historical source directories are retained because the consolidated build scripts depend on them. Their presence does not imply that every historical procedure is recommended for current installations. The new lab checkout has not yet undergone an end-to-end physical image qualification.
 
 ## Experimental use
 
