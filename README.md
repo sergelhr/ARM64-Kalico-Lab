@@ -4,6 +4,16 @@ Personal, unofficial experimental integration of **Kalico on ARM64** with Mainsa
 
 This repository documents a single owner's hardware and software experiments. It is not an official RatOS release, an official migration path, or a replacement for the upstream RatOS project. It does not represent the RatOS development team's direction or support commitments. The lab is not intended to split the community or compete with upstream development.
 
+## AI-assisted development and limitations
+
+This personal project has been developed with substantial assistance from ChatGPT (OpenAI). Large language models (LLMs) have been used to help generate and modify code, integration scripts, tests and documentation, as well as to investigate compatibility issues. The project owner sets the objectives, runs the builds and performs hands-on commissioning on the reference printer.
+
+AI-generated or AI-assisted code can contain incorrect assumptions, subtle bugs, security vulnerabilities, incomplete error handling and misleading documentation. AI-assisted tests may also reproduce the same mistaken assumptions as the implementation. Passing automated tests is not proof of correctness or hardware safety. The repository has not undergone a comprehensive independent human code review or security audit.
+
+This is experimental software controlling real hardware, including heaters, motors and power-control circuits. Review the source and verify the actual wiring, hardware configuration, firmware and safety protections before use. Do not treat generated configurations or commissioning procedures as universally valid. Only the hardware and specific observations documented in [Tested hardware](#tested-hardware) have been exercised; other machines and untested features may behave differently.
+
+Feedback, independent review and reproducible bug reports are welcome. AI assistance does not imply endorsement or support from any upstream project, and the original projects retain their own authorship and licenses.
+
 ## Current status
 
 The initial source snapshot is based on the locally built 11.2 development baseline. The independent lab repository has a new Git history, retains the original license and source attribution, and contains no automatic GitHub Actions build workflows.
